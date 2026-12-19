@@ -1,25 +1,27 @@
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+// VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
+// condition below is false, so no SIMD kernel is compiled.
+#[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
 use super::have_avx_fma;
 use crate::celt::lpc::{autocorr, lpc};
 
 pub fn inner_prod(x: &[f32], y: &[f32], n: usize) -> f32 {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
     unsafe {
         if have_avx_fma() {
             return inner_prod_avx(x, y, n);
         }
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     unsafe {
         inner_prod_neon(x, y, n)
     }
-    #[cfg(all(target_arch = "x86_64", target_feature = "sse"))]
+    #[cfg(all(all(target_arch = "x86_64", not(feature = "scalar")), target_feature = "sse"))]
     unsafe {
         inner_prod_sse(x, y, n)
     }
     #[cfg(not(any(
-        target_arch = "aarch64",
-        all(target_arch = "x86_64", target_feature = "sse")
+        all(target_arch = "aarch64", not(feature = "scalar")),
+        all(all(target_arch = "x86_64", not(feature = "scalar")), target_feature = "sse")
     )))]
     {
         let mut sum = 0.0f32;
@@ -31,23 +33,23 @@ pub fn inner_prod(x: &[f32], y: &[f32], n: usize) -> f32 {
 }
 
 pub fn dual_inner_prod(x: &[f32], y1: &[f32], y2: &[f32], n: usize) -> (f32, f32) {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
     unsafe {
         if have_avx_fma() {
             return dual_inner_prod_avx(x, y1, y2, n);
         }
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     unsafe {
         dual_inner_prod_neon(x, y1, y2, n)
     }
-    #[cfg(all(target_arch = "x86_64", target_feature = "sse"))]
+    #[cfg(all(all(target_arch = "x86_64", not(feature = "scalar")), target_feature = "sse"))]
     unsafe {
         dual_inner_prod_sse(x, y1, y2, n)
     }
     #[cfg(not(any(
-        target_arch = "aarch64",
-        all(target_arch = "x86_64", target_feature = "sse")
+        all(target_arch = "aarch64", not(feature = "scalar")),
+        all(all(target_arch = "x86_64", not(feature = "scalar")), target_feature = "sse")
     )))]
     {
         let mut xy1 = 0.0f32;
@@ -61,13 +63,13 @@ pub fn dual_inner_prod(x: &[f32], y1: &[f32], y2: &[f32], n: usize) -> (f32, f32
 }
 
 pub fn pitch_xcorr(x: &[f32], y: &[f32], xcorr: &mut [f32], len: usize, max_pitch: usize) {
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
     unsafe {
         if have_avx_fma() {
             return pitch_xcorr_avx(x, y, xcorr, len, max_pitch);
         }
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     {
         if max_pitch >= 32 {
             unsafe {
@@ -78,13 +80,13 @@ pub fn pitch_xcorr(x: &[f32], y: &[f32], xcorr: &mut [f32], len: usize, max_pitc
             xcorr[i] = unsafe { inner_prod_neon(x, &y[i..], len) };
         }
     }
-    #[cfg(all(target_arch = "x86_64", target_feature = "sse"))]
+    #[cfg(all(all(target_arch = "x86_64", not(feature = "scalar")), target_feature = "sse"))]
     unsafe {
         pitch_xcorr_sse(x, y, xcorr, len, max_pitch)
     }
     #[cfg(not(any(
-        target_arch = "aarch64",
-        all(target_arch = "x86_64", target_feature = "sse")
+        all(target_arch = "aarch64", not(feature = "scalar")),
+        all(all(target_arch = "x86_64", not(feature = "scalar")), target_feature = "sse")
     )))]
     {
         for i in 0..max_pitch {
@@ -93,7 +95,7 @@ pub fn pitch_xcorr(x: &[f32], y: &[f32], xcorr: &mut [f32], len: usize, max_pitc
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn inner_prod_neon(x: &[f32], y: &[f32], n: usize) -> f32 {
@@ -135,7 +137,7 @@ unsafe fn inner_prod_neon(x: &[f32], y: &[f32], n: usize) -> f32 {
     sum
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn dual_inner_prod_neon(x: &[f32], y1: &[f32], y2: &[f32], n: usize) -> (f32, f32) {
@@ -190,7 +192,7 @@ unsafe fn dual_inner_prod_neon(x: &[f32], y1: &[f32], y2: &[f32], n: usize) -> (
     (s1, s2)
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn xcorr_kernel_neon(x: &[f32], y: &[f32], sum: &mut [f32; 4], mut len: usize) {
@@ -278,7 +280,7 @@ unsafe fn xcorr_kernel_neon(x: &[f32], y: &[f32], sum: &mut [f32; 4], mut len: u
     vst1q_f32(sum.as_mut_ptr(), summ);
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn pitch_xcorr_neon(x: &[f32], y: &[f32], xcorr: &mut [f32], len: usize, max_pitch: usize) {
@@ -309,7 +311,7 @@ unsafe fn pitch_xcorr_neon(x: &[f32], y: &[f32], xcorr: &mut [f32], len: usize, 
     }
 }
 
-#[cfg(all(target_arch = "x86_64", target_feature = "sse"))]
+#[cfg(all(all(target_arch = "x86_64", not(feature = "scalar")), target_feature = "sse"))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn inner_prod_sse(x: &[f32], y: &[f32], n: usize) -> f32 {
@@ -356,7 +358,7 @@ unsafe fn inner_prod_sse(x: &[f32], y: &[f32], n: usize) -> f32 {
     result
 }
 
-#[cfg(all(target_arch = "x86_64", target_feature = "sse"))]
+#[cfg(all(all(target_arch = "x86_64", not(feature = "scalar")), target_feature = "sse"))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn dual_inner_prod_sse(x: &[f32], y1: &[f32], y2: &[f32], n: usize) -> (f32, f32) {
@@ -402,7 +404,7 @@ unsafe fn dual_inner_prod_sse(x: &[f32], y1: &[f32], y2: &[f32], n: usize) -> (f
     (s1, s2)
 }
 
-#[cfg(all(target_arch = "x86_64", target_feature = "sse"))]
+#[cfg(all(all(target_arch = "x86_64", not(feature = "scalar")), target_feature = "sse"))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn xcorr_kernel_sse(x: &[f32], y: &[f32], sum: &mut [f32; 4], len: usize) {
@@ -474,7 +476,7 @@ unsafe fn xcorr_kernel_sse(x: &[f32], y: &[f32], sum: &mut [f32; 4], len: usize)
     _mm_storeu_ps(sum.as_mut_ptr(), _mm_add_ps(xsum1, xsum2));
 }
 
-#[cfg(all(target_arch = "x86_64", target_feature = "sse"))]
+#[cfg(all(all(target_arch = "x86_64", not(feature = "scalar")), target_feature = "sse"))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn pitch_xcorr_sse(x: &[f32], y: &[f32], xcorr: &mut [f32], len: usize, max_pitch: usize) {
@@ -495,7 +497,7 @@ unsafe fn pitch_xcorr_sse(x: &[f32], y: &[f32], xcorr: &mut [f32], len: usize, m
     }
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
 #[target_feature(enable = "avx,fma")]
 unsafe fn inner_prod_avx(x: &[f32], y: &[f32], n: usize) -> f32 {
     use crate::x86_intrinsics::*;
@@ -544,7 +546,7 @@ unsafe fn inner_prod_avx(x: &[f32], y: &[f32], n: usize) -> f32 {
     result
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
 #[target_feature(enable = "avx,fma")]
 unsafe fn dual_inner_prod_avx(x: &[f32], y1: &[f32], y2: &[f32], n: usize) -> (f32, f32) {
     use crate::x86_intrinsics::*;
@@ -612,7 +614,7 @@ unsafe fn dual_inner_prod_avx(x: &[f32], y1: &[f32], y2: &[f32], n: usize) -> (f
     (s1, s2)
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
 #[target_feature(enable = "avx,fma")]
 unsafe fn pitch_xcorr_avx(x: &[f32], y: &[f32], xcorr: &mut [f32], len: usize, max_pitch: usize) {
     let mut i = 0;
@@ -632,7 +634,7 @@ unsafe fn pitch_xcorr_avx(x: &[f32], y: &[f32], xcorr: &mut [f32], len: usize, m
     }
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
 #[target_feature(enable = "avx,fma")]
 unsafe fn xcorr_kernel_avx(x: &[f32], y: &[f32], sum: &mut [f32; 4], len: usize) {
     use crate::x86_intrinsics::*;
@@ -771,14 +773,14 @@ pub fn pitch_downsample(x: &[&[f32]], x_lp: &mut [f32], len: usize, c: usize, fa
     }
 
     // Stage 1: the three-tap decimating filter. Only this part is vectorised.
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     let taps_done = if factor == 2 && c <= 2 {
         pitch_downsample_taps_neon(x, x_lp, len, c, offset);
         true
     } else {
         false
     };
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
     let taps_done = false;
 
     if !taps_done {
@@ -858,7 +860,7 @@ fn pitch_downsample_boundary(x: &[&[f32]], x_lp: &mut [f32], c: usize, offset: u
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 fn pitch_downsample_taps_neon(x: &[&[f32]], x_lp: &mut [f32], len: usize, c: usize, offset: usize) {
     use std::arch::aarch64::*;
 
@@ -934,7 +936,7 @@ fn find_best_pitch(
     best_pitch[0] = 0;
     best_pitch[1] = 1;
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     let mut syy = unsafe {
         use std::arch::aarch64::*;
         let mut sum_vec = vdupq_n_f32(0.0);
@@ -962,7 +964,7 @@ fn find_best_pitch(
         }
         sum
     };
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
     let mut syy = unsafe {
         if std::arch::is_x86_feature_detected!("avx") {
             use crate::x86_intrinsics::*;
@@ -1002,7 +1004,7 @@ fn find_best_pitch(
             sum
         }
     };
-    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86", target_arch = "x86_64")))]
+    #[cfg(not(any(all(target_arch = "aarch64", not(feature = "scalar")), all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar")))))]
     let mut syy = {
         let mut sum = 1.0f32;
         for j in 0..len {
@@ -1142,11 +1144,11 @@ static SECOND_CHECK: [usize; 16] = [0, 0, 3, 2, 3, 2, 5, 2, 3, 2, 3, 2, 5, 2, 3,
 
 #[inline(always)]
 fn sum_squares(x: &[f32], n: usize) -> f32 {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     unsafe {
         inner_prod_neon(x, x, n)
     }
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
     {
         let mut sum = 0.0f32;
         for i in 0..n {

@@ -1,3 +1,5 @@
+// VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
+// condition below is false, so no SIMD kernel is compiled.
 use crate::celt::pitch::pitch_xcorr;
 
 pub fn lpc(lpc: &mut [f32], ac: &[f32], p: usize) {
@@ -73,11 +75,11 @@ pub fn autocorr(
 }
 
 pub fn celt_fir(x: &[f32], num: &[f32], y: &mut [f32], n: usize, ord: usize) {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     unsafe {
         celt_fir_neon(x, num, y, n, ord);
     }
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
     {
         for i in 0..n {
             let mut sum = x[i];
@@ -92,11 +94,11 @@ pub fn celt_fir(x: &[f32], num: &[f32], y: &mut [f32], n: usize, ord: usize) {
 }
 
 pub fn celt_iir(x: &[f32], den: &[f32], y: &mut [f32], n: usize, ord: usize, mem: &mut [f32]) {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     unsafe {
         celt_iir_neon(x, den, y, n, ord, mem);
     }
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
     {
         for i in 0..n {
             let mut sum = x[i];
@@ -112,7 +114,7 @@ pub fn celt_iir(x: &[f32], den: &[f32], y: &mut [f32], n: usize, ord: usize, mem
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn celt_fir_neon(x: &[f32], num: &[f32], y: &mut [f32], n: usize, ord: usize) {
@@ -170,7 +172,7 @@ unsafe fn celt_fir_neon(x: &[f32], num: &[f32], y: &mut [f32], n: usize, ord: us
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn celt_iir_neon(

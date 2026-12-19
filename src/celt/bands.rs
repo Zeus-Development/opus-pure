@@ -1,4 +1,6 @@
-#[cfg(target_arch = "x86_64")]
+// VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
+// condition below is false, so no SIMD kernel is compiled.
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 use super::have_avx2_fma;
 use crate::celt::modes::CeltMode;
 use crate::celt::pvq::*;
@@ -253,7 +255,7 @@ pub fn compute_qn(n: usize, b: i32, offset: i32, pulse_cap: i32, stereo: bool) -
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn stereo_itheta_neon(x: &[f32], y: &[f32], stereo: bool, n: usize) -> i32 {
@@ -406,13 +408,13 @@ unsafe fn stereo_itheta_neon(x: &[f32], y: &[f32], stereo: bool, n: usize) -> i3
 }
 
 #[inline(always)]
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 pub fn stereo_itheta(x: &[f32], y: &[f32], stereo: bool, n: usize) -> i32 {
     unsafe { stereo_itheta_neon(x, y, stereo, n) }
 }
 
 #[inline(always)]
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
 pub fn stereo_itheta(x: &[f32], y: &[f32], stereo: bool, n: usize) -> i32 {
     let mut emid = 1e-15f32;
     let mut eside = 1e-15f32;
@@ -2039,7 +2041,7 @@ pub fn quant_all_bands(
     *seed = ctx_seed;
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 fn compute_band_energy_neon(band: &[f32]) -> f32 {
     use std::arch::aarch64::*;
 
@@ -2091,7 +2093,7 @@ fn compute_band_energy_neon(band: &[f32]) -> f32 {
     sum.sqrt()
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn compute_band_energy_avx2(band: &[f32]) -> f32 {
     use crate::x86_intrinsics::*;
@@ -2142,7 +2144,7 @@ pub fn compute_band_energies(
 ) {
     let frame_size = m.short_mdct_size << lm;
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     let use_avx2 = have_avx2_fma();
 
     for c in 0..channels {
@@ -2152,11 +2154,11 @@ pub fn compute_band_energies(
             let n = ((m.e_bands[i + 1] - m.e_bands[i]) as usize) << lm;
             let band = &ch[offset..offset + n];
 
-            #[cfg(target_arch = "aarch64")]
+            #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
             {
                 band_e[c * m.nb_ebands + i] = compute_band_energy_neon(band);
             }
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
             {
                 if n >= 8 && use_avx2 {
                     band_e[c * m.nb_ebands + i] = unsafe { compute_band_energy_avx2(band) };
@@ -2165,7 +2167,7 @@ pub fn compute_band_energies(
                     band_e[c * m.nb_ebands + i] = sum.sqrt();
                 }
             }
-            #[cfg(all(not(target_arch = "aarch64"), not(target_arch = "x86_64")))]
+            #[cfg(all(not(all(target_arch = "aarch64", not(feature = "scalar"))), not(all(target_arch = "x86_64", not(feature = "scalar")))))]
             {
                 let sum = band.iter().fold(1e-27f32, |acc, &v| acc + v * v);
                 band_e[c * m.nb_ebands + i] = sum.sqrt();
@@ -2212,7 +2214,7 @@ pub fn normalise_bands(
 ) {
     let lm = m_val.trailing_zeros() as usize;
     let frame_size = m.short_mdct_size << lm;
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     let use_avx2 = std::arch::is_x86_feature_detected!("avx2");
     for c in 0..channels {
         for i in 0..end {
@@ -2221,12 +2223,12 @@ pub fn normalise_bands(
             let norm = 1.0 / (1e-27 + band_e[c * m.nb_ebands + i]);
             let src = &freq[base..base + n];
             let dst = &mut x[base..base + n];
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
             if n >= 8 && use_avx2 {
                 unsafe { scale_slice_avx2(src, dst, norm, n) };
                 continue;
             }
-            #[cfg(target_arch = "aarch64")]
+            #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
             if n >= 8 {
                 unsafe { scale_slice_neon(src, dst, norm, n) };
                 continue;
@@ -2238,7 +2240,7 @@ pub fn normalise_bands(
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "avx2")]
 unsafe fn scale_slice_avx2(src: &[f32], dst: &mut [f32], scale: f32, n: usize) {
     use crate::x86_intrinsics::*;
@@ -2267,7 +2269,7 @@ unsafe fn scale_slice_avx2(src: &[f32], dst: &mut [f32], scale: f32, n: usize) {
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn scale_slice_neon(src: &[f32], dst: &mut [f32], scale: f32, n: usize) {
@@ -2320,7 +2322,7 @@ pub fn denormalise_bands(
 ) {
     let lm = m_val.trailing_zeros() as usize;
     let frame_size = m.short_mdct_size << lm;
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     let use_avx2 = std::arch::is_x86_feature_detected!("avx2");
 
     for c in 0..channels {
@@ -2339,12 +2341,12 @@ pub fn denormalise_bands(
             let g = (2.0f32).powf(band_log.min(32.0));
             let src = &x[base..base + n];
             let dst = &mut freq[base..base + n];
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
             if n >= 8 && use_avx2 {
                 unsafe { scale_slice_avx2(src, dst, g, n) };
                 continue;
             }
-            #[cfg(target_arch = "aarch64")]
+            #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
             if n >= 8 {
                 unsafe { scale_slice_neon(src, dst, g, n) };
                 continue;
@@ -2360,7 +2362,7 @@ pub fn celt_lcg_rand(seed: u32) -> u32 {
     seed.wrapping_mul(1664525).wrapping_add(1013904223)
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn renormalise_vector_neon(x: &mut [f32], n: usize, gain: f32) {
@@ -2440,7 +2442,7 @@ unsafe fn renormalise_vector_neon(x: &mut [f32], n: usize, gain: f32) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn renormalise_vector_avx2(x: &mut [f32], n: usize, gain: f32) {
     use crate::x86_intrinsics::*;
@@ -2503,18 +2505,18 @@ unsafe fn renormalise_vector_avx2(x: &mut [f32], n: usize, gain: f32) {
 }
 
 pub fn renormalise_vector(x: &mut [f32], n: usize, gain: f32) {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     unsafe {
         renormalise_vector_neon(x, n, gain);
     }
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     unsafe {
         if n >= 16 && have_avx2_fma() {
             renormalise_vector_avx2(x, n, gain);
             return;
         }
     }
-    #[cfg(all(not(target_arch = "aarch64"), not(target_arch = "x86_64")))]
+    #[cfg(all(not(all(target_arch = "aarch64", not(feature = "scalar"))), not(all(target_arch = "x86_64", not(feature = "scalar")))))]
     {
         let mut e = 1e-15f32;
         for &xv in x[..n].iter() {
@@ -2525,7 +2527,7 @@ pub fn renormalise_vector(x: &mut [f32], n: usize, gain: f32) {
             *xv *= norm;
         }
     }
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     {
         let mut e = 1e-15f32;
         for &xv in x[..n].iter() {

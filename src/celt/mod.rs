@@ -1,3 +1,5 @@
+// VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
+// condition below is false, so no SIMD kernel is compiled.
 pub(crate) mod bands;
 pub(crate) mod kiss_fft;
 pub(crate) mod lpc;
@@ -18,7 +20,7 @@ use crate::celt::quant_bands::{
     unquant_energy_finalise, unquant_fine_energy,
 };
 use crate::celt::rate::clt_compute_allocation;
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
 use crate::cpu_features::FeatureCache;
 use crate::range_coder::BITRES;
 use crate::range_coder::RangeCoder;
@@ -31,7 +33,7 @@ use crate::range_coder::RangeCoder;
 /// (Sandy Bridge, Ivy Bridge), which is undefined behaviour. Routing the
 /// combined tests through these two helpers keeps the guard and the kernel it
 /// guards from drifting apart.
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
 #[inline]
 pub(crate) fn have_avx_fma() -> bool {
     static CACHE: FeatureCache = FeatureCache::new();
@@ -42,7 +44,7 @@ pub(crate) fn have_avx_fma() -> bool {
 
 /// Companion to [`have_avx_fma`] for kernels declared `avx2,fma`, all of
 /// which are x86-64 only.
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[inline]
 pub(crate) fn have_avx2_fma() -> bool {
     static CACHE: FeatureCache = FeatureCache::new();
@@ -52,14 +54,14 @@ pub(crate) fn have_avx2_fma() -> bool {
 }
 
 /// Companion for kernels declared `avx` alone (the MDCT's TDAC fold).
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
 #[inline]
 pub(crate) fn have_avx() -> bool {
     static CACHE: FeatureCache = FeatureCache::new();
     CACHE.get(|| std::arch::is_x86_feature_detected!("avx"))
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 use std::arch::aarch64::*;
 
 const MAX_FRAME_SIZE: usize = 2880;
@@ -192,13 +194,13 @@ fn transient_analysis(
 }
 
 fn l1_metric(tmp: &[f32], n: usize, lm: i32, bias: f32) -> f32 {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     unsafe {
         if n >= 16 && std::arch::is_x86_feature_detected!("avx") {
             return l1_metric_avx(tmp, n, lm, bias);
         }
     }
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     {
         if n >= 16 {
             return unsafe { l1_metric_neon(tmp, n, lm, bias) };
@@ -212,7 +214,7 @@ fn l1_metric(tmp: &[f32], n: usize, lm: i32, bias: f32) -> f32 {
     l1 + (lm as f32) * bias * l1
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "avx")]
 unsafe fn sum_abs_avx(x: &[f32], n: usize) -> f32 {
     use crate::x86_intrinsics::*;
@@ -256,14 +258,14 @@ unsafe fn sum_abs_avx(x: &[f32], n: usize) -> f32 {
     out
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "avx")]
 unsafe fn l1_metric_avx(tmp: &[f32], n: usize, lm: i32, bias: f32) -> f32 {
     let l1 = sum_abs_avx(tmp, n);
     l1 + (lm as f32) * bias * l1
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[target_feature(enable = "neon")]
 unsafe fn l1_metric_neon(tmp: &[f32], n: usize, lm: i32, bias: f32) -> f32 {
     // The loads below walk `n` elements; trimming to `n` here is what puts
@@ -595,26 +597,26 @@ fn comb_filter_const(
     g11: f32,
     g12: f32,
 ) {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     {
         comb_filter_const_neon(y, x, y_idx, x_idx, t, n, g10, g11, g12);
     }
-    #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+    #[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
     unsafe {
         if have_avx_fma() {
             comb_filter_const_avx(y, x, y_idx, x_idx, t, n, g10, g11, g12);
             return;
         }
     }
-    #[cfg(all(target_arch = "x86_64", target_feature = "sse"))]
+    #[cfg(all(all(target_arch = "x86_64", not(feature = "scalar")), target_feature = "sse"))]
     unsafe {
         comb_filter_const_sse(y, x, y_idx, x_idx, t, n, g10, g11, g12);
         #[allow(clippy::needless_return)]
         return;
     }
     #[cfg(not(any(
-        target_arch = "aarch64",
-        all(target_arch = "x86_64", target_feature = "sse")
+        all(target_arch = "aarch64", not(feature = "scalar")),
+        all(all(target_arch = "x86_64", not(feature = "scalar")), target_feature = "sse")
     )))]
     {
         comb_filter_const_scalar(y, x, y_idx, x_idx, t, n, g10, g11, g12);
@@ -655,7 +657,7 @@ fn comb_filter_const_scalar(
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 fn comb_filter_const_neon(
     y: &mut [f32],
     x: &[f32],
@@ -670,7 +672,7 @@ fn comb_filter_const_neon(
     unsafe { comb_filter_const_neon_impl(y, x, y_idx, x_idx, t, n, g10, g11, g12) }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn comb_filter_const_neon_impl(
@@ -744,7 +746,7 @@ unsafe fn comb_filter_const_neon_impl(
     }
 }
 
-#[cfg(all(target_arch = "x86_64", target_feature = "sse"))]
+#[cfg(all(all(target_arch = "x86_64", not(feature = "scalar")), target_feature = "sse"))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn comb_filter_const_sse(
@@ -820,7 +822,7 @@ unsafe fn comb_filter_const_sse(
     }
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
 #[target_feature(enable = "avx,fma")]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn comb_filter_const_avx(
@@ -933,7 +935,7 @@ unsafe fn comb_filter_const_avx(
     }
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
 #[target_feature(enable = "avx,fma")]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn comb_filter_const_sse_fma(
@@ -1280,7 +1282,7 @@ fn comb_filter_inplace(
     // reads its own writes: the batch's read span [idx-t1-2, idx-t1+9] is disjoint
     // from the write span [idx, idx+8) iff t1 >= 10 — the past outputs it reads are
     // already finalized, exactly as the scalar loop sees them.
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     {
         if i + 8 <= n && t1 >= 10 && std::arch::is_x86_feature_detected!("avx2") {
             unsafe {
@@ -1306,7 +1308,7 @@ fn comb_filter_inplace(
 /// `s + g10*r1 + g11*(r1p1+r1m1) + g12*(r1p2+r1m2)` so every rounding matches.
 /// Requires `t1 >= 10` (the batch reads [idx-t1-2, idx-t1+9] stay clear of the
 /// [idx, idx+8) writes). Returns the index `i` where the scalar tail resumes.
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "avx2")]
 unsafe fn comb_filter_const_avx2(
     buf: &mut [f32],
@@ -4675,7 +4677,7 @@ mod tests {
         #[allow(unused_mut)]
         let mut available: Vec<&str> = Vec::new();
 
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        #[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
         {
             // Each name gates at least one kernel in this crate. The two `-fma`
             // entries go through the crate's own predicates instead of
@@ -4689,7 +4691,7 @@ mod tests {
             }
             // The SSE2 and AVX2 kernels are x86-64 only, so on 32-bit x86
             // these names would claim kernels that are not compiled in.
-            #[cfg(target_arch = "x86_64")]
+            #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
             {
                 if std::arch::is_x86_feature_detected!("sse2") {
                     available.push("sse2");
@@ -4703,7 +4705,7 @@ mod tests {
             }
         }
 
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
         {
             // NEON is in the aarch64 baseline, so those kernels are compiled in
             // unconditionally and there is nothing to detect at runtime.

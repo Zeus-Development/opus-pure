@@ -1,3 +1,5 @@
+// VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
+// condition below is false, so no SIMD kernel is compiled.
 //! Pure-Rust Opus audio codec (RFC 6716) with Ogg (RFC 7845) and Core Audio
 //! Format encapsulation.
 //!
@@ -160,9 +162,9 @@ struct Readme;
 
 // ---- Public API ----
 // Both Intel targets use the same intrinsics through their native-width module.
-#[cfg(target_arch = "x86")]
+#[cfg(all(target_arch = "x86", not(feature = "scalar")))]
 pub(crate) use std::arch::x86 as x86_intrinsics;
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 pub(crate) use std::arch::x86_64 as x86_intrinsics;
 
 pub mod caf;
@@ -181,7 +183,7 @@ mod soft_clip;
 mod analysis;
 mod analysis_data;
 mod celt;
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
 mod cpu_features;
 mod hp_cutoff;
 mod range_coder;

@@ -1,4 +1,6 @@
-#[cfg(target_arch = "x86_64")]
+// VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
+// condition below is false, so no SIMD kernel is compiled.
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 use crate::cpu_features::FeatureCache;
 use crate::silk::define::*;
 use crate::silk::macros::*;
@@ -72,22 +74,22 @@ pub fn silk_schur64(rc_q16: &mut [i32], c: &[i32], order: usize) -> i32 {
 
 #[inline]
 fn xcorr_kernel_c(x: &[i16], y: &[i16], sum: &mut [i32; 4], len: usize) {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     {
         unsafe {
             xcorr_kernel_neon_s16(x, y, sum, len);
         }
     }
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     if std::arch::is_x86_feature_detected!("avx2") {
         unsafe { xcorr_kernel_avx2(x, y, sum, len) };
         return;
     }
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
     xcorr_kernel_scalar(x, y, sum, len);
 }
 
-#[cfg_attr(target_arch = "aarch64", allow(dead_code))]
+#[cfg_attr(all(target_arch = "aarch64", not(feature = "scalar")), allow(dead_code))]
 #[inline]
 fn xcorr_kernel_scalar(x: &[i16], y: &[i16], sum: &mut [i32; 4], len: usize) {
     let mut j = 0;
@@ -159,7 +161,7 @@ fn xcorr_kernel_scalar(x: &[i16], y: &[i16], sum: &mut [i32; 4], len: usize) {
     let _ = (y_0, y_1, y_2, y_3);
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn xcorr_kernel_neon_s16(x: &[i16], y: &[i16], sum: &mut [i32; 4], mut len: usize) {
@@ -367,11 +369,11 @@ pub fn silk_sum_sqr_shift(energy: &mut i32, shift: &mut i32, x: &[i16], len: usi
 
     shft = (shft + 3 - silk_clz32(nrg)).max(0);
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     {
         nrg = unsafe { silk_sum_sqr_shift_neon(x, len, shft) };
     }
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     if std::arch::is_x86_feature_detected!("avx2") {
         nrg = unsafe { silk_sum_sqr_shift_avx2(x, len, shft) };
     } else {
@@ -388,7 +390,7 @@ pub fn silk_sum_sqr_shift(energy: &mut i32, shift: &mut i32, x: &[i16], len: usi
             nrg = nrg.wrapping_add((nrg_tmp >> shft) as i32);
         }
     }
-    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(not(any(all(target_arch = "aarch64", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar")))))]
     {
         nrg = 0;
         i = 0;
@@ -408,7 +410,7 @@ pub fn silk_sum_sqr_shift(energy: &mut i32, shift: &mut i32, x: &[i16], len: usi
     *energy = nrg;
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn silk_sum_sqr_shift_neon(x: &[i16], len: usize, shft: i32) -> i32 {
@@ -475,19 +477,19 @@ pub fn silk_inner_prod_aligned_scale(ptr1: &[i16], ptr2: &[i16], scale: i32, len
 
 #[inline(always)]
 pub fn silk_inner_prod_aligned(ptr1: &[i16], ptr2: &[i16], len: usize) -> i32 {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     unsafe {
         silk_inner_prod_aligned_neon(ptr1, ptr2, len)
     }
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     if std::arch::is_x86_feature_detected!("avx2") {
         return unsafe { silk_inner_prod_aligned_avx2(ptr1, ptr2, len) };
     }
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
     silk_inner_prod_aligned_scalar(ptr1, ptr2, len)
 }
 
-#[cfg_attr(target_arch = "aarch64", allow(dead_code))]
+#[cfg_attr(all(target_arch = "aarch64", not(feature = "scalar")), allow(dead_code))]
 #[inline(always)]
 fn silk_inner_prod_aligned_scalar(ptr1: &[i16], ptr2: &[i16], len: usize) -> i32 {
     let ptr1 = &ptr1[..len];
@@ -517,7 +519,7 @@ fn silk_inner_prod_aligned_scalar(ptr1: &[i16], ptr2: &[i16], len: usize) -> i32
         .wrapping_add(sum3)
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn silk_inner_prod_aligned_neon(ptr1: &[i16], ptr2: &[i16], len: usize) -> i32 {
@@ -776,7 +778,7 @@ fn warped_corr_update_scalar(corr_qc: &mut [i64], state_qs: &[i32], order: usize
 
 /// Cached AVX2 dispatch for the warped-correlation MAC (mirrors the NSQ knob;
 /// the scalar twin below is the correctness oracle).
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[inline(always)]
 fn warped_corr_avx2_enabled() -> bool {
     static CACHE: FeatureCache = FeatureCache::new();
@@ -788,7 +790,7 @@ fn warped_corr_avx2_enabled() -> bool {
 ///
 /// SAFETY: `corr_qc.len() >= order+1` and `state_qs.len() >= order+1` (the caller
 /// sizes both `MAX_SHAPE_LPC_ORDER+1`); AVX2 checked by the caller.
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "avx2")]
 unsafe fn warped_corr_update_avx2(corr_qc: &mut [i64], state_qs: &[i32], order: usize) {
     use crate::x86_intrinsics::*;
@@ -822,7 +824,7 @@ unsafe fn warped_corr_update_avx2(corr_qc: &mut [i64], state_qs: &[i32], order: 
 
 #[inline(always)]
 fn warped_corr_update(corr_qc: &mut [i64], state_qs: &[i32], order: usize) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     {
         if warped_corr_avx2_enabled() {
             // SAFETY: avx2 checked; caller sizes both slices to order+1.
@@ -885,7 +887,7 @@ pub fn silk_warped_autocorrelation_fix(
     }
 }
 
-#[cfg(all(test, target_arch = "x86_64"))]
+#[cfg(all(test, all(target_arch = "x86_64", not(feature = "scalar"))))]
 mod warped_corr_avx2_tests {
     use super::*;
 
@@ -1014,7 +1016,7 @@ pub fn silk_lpc_analysis_filter(
     assert!((d & 1) == 0);
     assert!(d <= len);
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     if d <= 16 && is_x86_feature_detected!("avx2") {
         unsafe {
             silk_lpc_analysis_filter_avx2(out, input, b, len, d);
@@ -1022,7 +1024,7 @@ pub fn silk_lpc_analysis_filter(
         return;
     }
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     {
         // NEON-backed inner-product path helps most for larger orders (e.g. d=16)
         // and can regress small orders due to setup overhead.
@@ -1033,14 +1035,14 @@ pub fn silk_lpc_analysis_filter(
         }
     }
 
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
     {
         silk_lpc_analysis_filter_scalar(out, input, b, len, d);
     }
 }
 
 #[inline(always)]
-#[cfg_attr(target_arch = "aarch64", allow(dead_code))]
+#[cfg_attr(all(target_arch = "aarch64", not(feature = "scalar")), allow(dead_code))]
 fn silk_lpc_analysis_filter_scalar(
     out: &mut [i16],
     input: &[i16],
@@ -1076,7 +1078,7 @@ fn silk_lpc_analysis_filter_scalar(
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 fn silk_lpc_analysis_filter_aarch64(
     out: &mut [i16],
@@ -1113,10 +1115,10 @@ pub fn silk_scale_copy_vector16(
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 use crate::x86_intrinsics::*;
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "avx2")]
 #[inline]
 unsafe fn silk_inner_prod_aligned_avx2(ptr1: &[i16], ptr2: &[i16], len: usize) -> i32 {
@@ -1172,7 +1174,7 @@ unsafe fn silk_inner_prod_aligned_avx2(ptr1: &[i16], ptr2: &[i16], len: usize) -
     result
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "avx2")]
 #[inline]
 unsafe fn xcorr_kernel_avx2(x: &[i16], y: &[i16], sum: &mut [i32; 4], len: usize) {
@@ -1237,7 +1239,7 @@ unsafe fn xcorr_kernel_avx2(x: &[i16], y: &[i16], sum: &mut [i32; 4], len: usize
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "avx2")]
 #[inline]
 unsafe fn silk_sum_sqr_shift_avx2(x: &[i16], len: usize, shft: i32) -> i32 {
@@ -1293,7 +1295,7 @@ unsafe fn silk_sum_sqr_shift_avx2(x: &[i16], len: usize, shft: i32) -> i32 {
     nrg
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "avx2")]
 #[inline]
 unsafe fn silk_lpc_analysis_filter_avx2(

@@ -1,3 +1,5 @@
+// VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
+// condition below is false, so no SIMD kernel is compiled.
 use crate::silk::macros::*;
 
 const RESAMPLER_DOWN_ORDER_FIR2: usize = 36;
@@ -57,7 +59,7 @@ const FIR_COEFS_12_8: [[i16; 8]; 12] = build_fir12_8();
 #[inline]
 fn resampler_fir12_8(buf: &[i16], bi: usize, ti: usize) -> i32 {
     let c = &FIR_COEFS_12_8[ti];
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     {
         if std::arch::is_x86_feature_detected!("sse2") {
             return unsafe { resampler_fir12_8_sse2(&buf[bi..bi + 8], c) };
@@ -70,7 +72,7 @@ fn resampler_fir12_8(buf: &[i16], bi: usize, ti: usize) -> i32 {
     r
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "sse2")]
 unsafe fn resampler_fir12_8_sse2(buf8: &[i16], c: &[i16; 8]) -> i32 {
     use crate::x86_intrinsics::*;

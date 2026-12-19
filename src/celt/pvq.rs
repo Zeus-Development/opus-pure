@@ -1,4 +1,6 @@
-#[cfg(target_arch = "x86_64")]
+// VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
+// condition below is false, so no SIMD kernel is compiled.
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 use super::have_avx2_fma;
 use crate::range_coder::RangeCoder;
 
@@ -342,7 +344,7 @@ fn pvq_search_n4(x: &[f32], y: &mut [i32], k: i32) {
         return;
     }
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     unsafe {
         use crate::x86_intrinsics::*;
 
@@ -422,7 +424,7 @@ fn pvq_search_n4(x: &[f32], y: &mut [i32], k: i32) {
         _mm_storeu_si128(y.as_mut_ptr() as *mut __m128i, vy_out);
     }
 
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(all(target_arch = "x86_64", not(feature = "scalar"))))]
     {
         let ax0 = x[0].abs();
         let ax1 = x[1].abs();
@@ -551,7 +553,7 @@ pub fn pvq_search(x: &[f32], y: &mut [i32], k: i32, n: usize) {
     // giving up as much as 29.7% of the search objective. libopus does not
     // vectorise this search on ARM either. See `simd_tests`.
 
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     if k > 4 && have_avx2_fma() {
         unsafe {
             pvq_search_avx2(x, y, k, n);
@@ -562,7 +564,7 @@ pub fn pvq_search(x: &[f32], y: &mut [i32], k: i32, n: usize) {
     pvq_search_scalar(x, y, k, n);
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn pvq_fast_select_init_neon(
@@ -671,9 +673,9 @@ pub fn pvq_search_fast_select(x: &[f32], y: &mut [i32], k: i32, n: usize) -> f32
     let mut abs_x_mu = [0.0f32; MAX_PVQ_N];
     let mut signs_mu = [0i32; MAX_PVQ_N];
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     let sum = unsafe { pvq_fast_select_init_neon(x, n, &mut abs_x_mu, &mut signs_mu) };
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
     let sum = {
         let mut s = 0.0f32;
         for i in 0..n {
@@ -713,7 +715,7 @@ pub fn pvq_search_fast_select(x: &[f32], y: &mut [i32], k: i32, n: usize) -> f32
     const BATCH_SIZE: i32 = 4;
 
     if k < BATCH_SIZE * 2 || n < 16 {
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
         {
             use std::arch::aarch64::*;
             let mut y2f_mu = [0.0f32; MAX_PVQ_N];
@@ -781,7 +783,7 @@ pub fn pvq_search_fast_select(x: &[f32], y: &mut [i32], k: i32, n: usize) -> f32
                 k -= 1;
             }
         }
-        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
         {
             let mut y2f_mu = [0.0f32; MAX_PVQ_N];
             let y2f = &mut y2f_mu[..n];
@@ -875,7 +877,7 @@ pub fn pvq_search_fast_select(x: &[f32], y: &mut [i32], k: i32, n: usize) -> f32
     yy
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn pvq_search_scalar_init_neon(
@@ -1078,9 +1080,9 @@ fn pvq_search_scalar(x: &[f32], y: &mut [i32], k: i32, n: usize) {
     let mut sign_x_buf = [0i32; 32];
     let (abs_x, y2f, sign_x) = (&mut abs_x_buf, &mut y2f_buf, &mut sign_x_buf);
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     let sum = unsafe { pvq_search_scalar_init_neon(x, n, abs_x, sign_x) };
-    #[cfg(all(not(target_arch = "aarch64"), target_arch = "x86_64"))]
+    #[cfg(all(not(all(target_arch = "aarch64", not(feature = "scalar"))), all(target_arch = "x86_64", not(feature = "scalar"))))]
     let sum = unsafe {
         if std::arch::is_x86_feature_detected!("avx2") {
             pvq_search_scalar_init_avx2(x, n, abs_x, sign_x)
@@ -1096,7 +1098,7 @@ fn pvq_search_scalar(x: &[f32], y: &mut [i32], k: i32, n: usize) {
             s
         }
     };
-    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(not(any(all(target_arch = "aarch64", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar")))))]
     let sum = {
         let mut s = 0.0f32;
         for i in 0..n {
@@ -1174,7 +1176,7 @@ fn pvq_search_scalar(x: &[f32], y: &mut [i32], k: i32, n: usize) {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "avx2,fma")]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn pvq_search_avx2(x: &[f32], y: &mut [i32], k: i32, n: usize) {
@@ -1365,11 +1367,11 @@ unsafe fn pvq_search_avx2(x: &[f32], y: &mut [i32], k: i32, n: usize) {
 
 #[inline]
 fn exp_rotation1(x: &mut [f32], len: usize, stride: usize, c: f32, s: f32) {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     unsafe {
         exp_rotation1_neon(x, len, stride, c, s);
     }
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
     {
         exp_rotation1_scalar(x, len, stride, c, s);
     }
@@ -1394,7 +1396,7 @@ fn exp_rotation1_scalar(x: &mut [f32], len: usize, stride: usize, c: f32, s: f32
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn exp_rotation1_neon(x: &mut [f32], len: usize, stride: usize, c: f32, s: f32) {
@@ -1488,7 +1490,7 @@ pub fn exp_rotation(x: &mut [f32], length: usize, dir: i32, stride: usize, k: i3
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn extract_collapse_mask_neon(iy: &[i32], n: usize, b: usize) -> u32 {
@@ -1542,11 +1544,11 @@ pub fn extract_collapse_mask(iy: &[i32], n: usize, b: usize) -> u32 {
         return 1;
     }
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     unsafe {
         extract_collapse_mask_neon(iy, n, b)
     }
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
     {
         let n0 = n / b;
         let mut collapse_mask = 0u32;
@@ -1564,7 +1566,7 @@ pub fn extract_collapse_mask(iy: &[i32], n: usize, b: usize) -> u32 {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "avx2,fma")]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn alg_quant_resynth_avx2(y: &[i32], x: &mut [f32], n: usize, gain: f32) {
@@ -1613,7 +1615,7 @@ unsafe fn alg_quant_resynth_avx2(y: &[i32], x: &mut [f32], n: usize, gain: f32) 
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "avx2")]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn pvq_search_scalar_init_avx2(
@@ -1662,7 +1664,7 @@ unsafe fn pvq_search_scalar_init_avx2(
     sum
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn alg_quant_resynth_neon(y: &[i32], x: &mut [f32], n: usize, gain: f32) {
@@ -1719,10 +1721,10 @@ unsafe fn alg_quant_resynth_neon(y: &[i32], x: &mut [f32], n: usize, gain: f32) 
     }
 }
 
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
 #[inline(always)]
 fn alg_quant_resynth_scalar(y: &[i32], x: &mut [f32], n: usize, gain: f32) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     unsafe {
         if have_avx2_fma() {
             alg_quant_resynth_avx2(y, x, n, gain);
@@ -1768,11 +1770,11 @@ pub fn alg_quant(
     encode_pulses(y, n as u32, k as u32, rc);
 
     if resynth {
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
         unsafe {
             alg_quant_resynth_neon(y, x, n, gain);
         }
-        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
         alg_quant_resynth_scalar(y, x, n, gain);
         exp_rotation(x, n, -1, stride, k, spread);
     }
@@ -1796,11 +1798,11 @@ pub fn alg_unquant(
 
     let mask = extract_collapse_mask(&y[..n], n, stride);
 
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     unsafe {
         alg_quant_resynth_neon(&y[..n], x, n, gain);
     }
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
     {
         alg_quant_resynth_scalar(&y[..n], x, n, gain);
     }
@@ -2011,7 +2013,7 @@ mod simd_tests {
     /// The fast-select search's setup pass — absolute values, signs and their
     /// sum — has a NEON kernel. The search around it is an approximation, so a
     /// bug here would hide inside that tolerance; check it directly.
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     #[test]
     fn simd_pvq_fast_select_init_matches_the_scalar_definition() {
         for &n in &[1usize, 3, 4, 7, 8, 15, 16, 32, 64, 176, 352] {
@@ -2113,11 +2115,11 @@ mod simd_tests {
                 }
 
                 let mut got = vec![0.0f32; n];
-                #[cfg(target_arch = "aarch64")]
+                #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
                 unsafe {
                     alg_quant_resynth_neon(&y, &mut got, n, gain)
                 };
-                #[cfg(not(target_arch = "aarch64"))]
+                #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
                 alg_quant_resynth_scalar(&y, &mut got, n, gain);
 
                 let mut ryy = 0.0f32;

@@ -1,3 +1,5 @@
+// VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
+// condition below is false, so no SIMD kernel is compiled.
 use std::f32::consts::PI;
 
 pub const MAXFACTORS: usize = 8;
@@ -195,7 +197,7 @@ impl KissFftState {
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 unsafe fn kf_bfly2_m1_neon(fout: &mut [KissCpx], n: usize) {
     use std::arch::aarch64::*;
@@ -275,7 +277,7 @@ unsafe fn kf_bfly2_m1_neon(fout: &mut [KissCpx], n: usize) {
 /// actually runs where there is no NEON. Inlined, it was neither, and that test
 /// silently compared untransformed input against a transformed reference on
 /// every non-aarch64 target.
-#[cfg_attr(target_arch = "aarch64", allow(dead_code))]
+#[cfg_attr(all(target_arch = "aarch64", not(feature = "scalar")), allow(dead_code))]
 fn kf_bfly2_m1_scalar(fout: &mut [KissCpx], n: usize) {
     for i in 0..n {
         let idx = i * 2;
@@ -288,11 +290,11 @@ fn kf_bfly2_m1_scalar(fout: &mut [KissCpx], n: usize) {
 #[inline(always)]
 fn kf_bfly2(fout: &mut [KissCpx], m: usize, n: usize) {
     if m == 1 {
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
         unsafe {
             kf_bfly2_m1_neon(fout, n);
         }
-        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
         kf_bfly2_m1_scalar(fout, n);
     } else {
         let tw: f32 = std::f32::consts::FRAC_1_SQRT_2;
@@ -324,7 +326,7 @@ fn kf_bfly2(fout: &mut [KissCpx], m: usize, n: usize) {
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 unsafe fn kf_bfly4_m1_neon(fout: &mut [KissCpx], n: usize) {
     use std::arch::aarch64::*;
@@ -400,7 +402,7 @@ unsafe fn kf_bfly4_m1_neon(fout: &mut [KissCpx], n: usize) {
 
 /// The `m == 1` radix-4 butterfly, scalar. See [`kf_bfly2_m1_scalar`] for why
 /// this is a named function.
-#[cfg_attr(target_arch = "aarch64", allow(dead_code))]
+#[cfg_attr(all(target_arch = "aarch64", not(feature = "scalar")), allow(dead_code))]
 fn kf_bfly4_m1_scalar(fout: &mut [KissCpx], n: usize) {
     for i in 0..n {
         let base = i * 4;
@@ -427,11 +429,11 @@ fn kf_bfly4(
     mm: usize,
 ) {
     if m == 1 {
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
         unsafe {
             kf_bfly4_m1_neon(fout, n);
         }
-        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
         kf_bfly4_m1_scalar(fout, n);
     } else {
         {
@@ -482,11 +484,11 @@ fn kf_bfly3(
     n: usize,
     mm: usize,
 ) {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     unsafe {
         kf_bfly3_neon_inner(fout, fstride, twiddles, m, n, mm);
     }
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
     {
         let m2 = 2 * m;
 
@@ -538,11 +540,11 @@ fn kf_bfly5(
     n: usize,
     mm: usize,
 ) {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     unsafe {
         kf_bfly5_neon_inner(fout, fstride, twiddles, m, n, mm);
     }
-    #[cfg(not(target_arch = "aarch64"))]
+    #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
     {
         let ya = KissCpx::new(0.309_017, -0.95105652);
         let yb = KissCpx::new(-0.809_017, -0.58778525);
@@ -617,7 +619,7 @@ fn kf_bfly5(
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 unsafe fn neon_cmul_2(
     a: std::arch::aarch64::float32x4_t,
@@ -643,7 +645,7 @@ unsafe fn neon_cmul_2(
     vaddq_f32(t1, t2)
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 unsafe fn kf_bfly3_neon_inner(
     fout: &mut [KissCpx],
@@ -748,7 +750,7 @@ unsafe fn kf_bfly3_neon_inner(
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 unsafe fn kf_bfly5_neon_inner(
     fout: &mut [KissCpx],
@@ -1223,7 +1225,7 @@ mod tests {
                 kf_bfly2_m1_scalar(&mut scalar, n);
                 close_cpx(&scalar, &want, &format!("kf_bfly2 scalar m=1 n={n}"));
 
-                #[cfg(target_arch = "aarch64")]
+                #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
                 {
                     let mut simd = src.clone();
                     unsafe { kf_bfly2_m1_neon(&mut simd, n) };
@@ -1250,7 +1252,7 @@ mod tests {
                 kf_bfly4_m1_scalar(&mut scalar, n);
                 close_cpx(&scalar, &want, &format!("kf_bfly4 scalar m=1 n={n}"));
 
-                #[cfg(target_arch = "aarch64")]
+                #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
                 {
                     let mut simd = src.clone();
                     unsafe { kf_bfly4_m1_neon(&mut simd, n) };

@@ -26,6 +26,9 @@ all-features = false
 # what they expose can change or disappear without a version bump. Off by default,
 # so a normal build carries none of it.
 probe = []
+# VIPER-PATCH(scalar-only): every SIMD kernel left out, the portable paths
+# taken on every target, so the samples do not depend on the host CPU.
+scalar = []
 
 [lib]
 # `cargo bench` should run the benchmark, not the unit tests with no `#[bench]`

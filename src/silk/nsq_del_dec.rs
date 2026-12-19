@@ -1,4 +1,6 @@
-#[cfg(target_arch = "x86_64")]
+// VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
+// condition below is false, so no SIMD kernel is compiled.
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 use crate::cpu_features::FeatureCache;
 use crate::silk::define::*;
 use crate::silk::macros::*;
@@ -125,7 +127,7 @@ fn silk_nsq_del_dec_scale_states(
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 #[allow(unsafe_op_in_unsafe_fn)]
 unsafe fn silk_lpc_prediction_neon(
@@ -188,7 +190,7 @@ unsafe fn silk_lpc_prediction_neon(
 /// same precondition the scalar path relies on) so the 8 loads at
 /// `lpc[idx-j-7 ..= idx-j]` are in bounds; AVX2 availability is checked by the
 /// caller via `is_x86_feature_detected!`.
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "avx2")]
 unsafe fn silk_lpc_prediction_avx2(
     ps_lpc_q14: &[i32],
@@ -250,7 +252,7 @@ unsafe fn silk_lpc_prediction_avx2(
 /// Cached AVX2 dispatch decision: `is_x86_feature_detected!("avx2")` unless the
 /// `RUSTY_OPUS_NO_AVX2` env var is set (for interleaved A/B against the scalar
 /// twin). Cached so the hot path pays no per-call feature-detect cost.
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[inline(always)]
 fn lpc_avx2_enabled() -> bool {
     static CACHE: FeatureCache = FeatureCache::new();
@@ -277,12 +279,12 @@ pub(crate) fn silk_noise_shape_quantizer_short_prediction(
     a_q12: &[i16],
     predict_lpc_order: i32,
 ) -> i32 {
-    #[cfg(target_arch = "aarch64")]
+    #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
     if idx + 1 >= predict_lpc_order as usize {
         // SAFETY: aarch64 always has NEON; idx precondition guarantees the loads.
         return unsafe { silk_lpc_prediction_neon(ps_lpc_q14, idx, a_q12, predict_lpc_order) };
     }
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     {
         // Runtime-dispatched; the scalar twin stays the oracle/fallback and the
         // feature detect is cached once. `avx2_matches_scalar` asserts they agree.
@@ -296,7 +298,7 @@ pub(crate) fn silk_noise_shape_quantizer_short_prediction(
 }
 
 /// Cached AVX2 dispatch for the cross-state NSQ shaping filter (S1d/Path 2).
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[inline(always)]
 fn nsq_shape_avx2_enabled() -> bool {
     static CACHE: FeatureCache = FeatureCache::new();
@@ -344,7 +346,7 @@ fn nsq_shape_filter_soa_scalar(
 /// Micro-benchmarked at ~1.56× the 4-chain scalar.
 ///
 /// SAFETY: AVX2 verified by the caller; `sar`/`n_ar` sized ≥ order/4.
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 #[target_feature(enable = "avx2")]
 unsafe fn nsq_shape_filter_soa_avx2(
     sar: &mut [[i32; 4]],
@@ -412,7 +414,7 @@ fn nsq_shape_filter_soa(
     base: i32,
     n_ar: &mut [i32; 4],
 ) {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
     {
         if nsq_shape_avx2_enabled() {
             // SAFETY: avx2 checked; sar/n_ar sized ≥ order/4.
@@ -423,7 +425,7 @@ fn nsq_shape_filter_soa(
     nsq_shape_filter_soa_scalar(sar, diff, warp, ar_shp_q13, order, base, n_ar);
 }
 
-#[cfg(all(test, target_arch = "x86_64"))]
+#[cfg(all(test, all(target_arch = "x86_64", not(feature = "scalar"))))]
 mod lpc_pred_avx2_tests {
     use super::*;
 
@@ -1134,7 +1136,7 @@ pub fn silk_nsq_del_dec(
 /// The aarch64 twin of [`lpc_pred_avx2_tests::avx2_matches_scalar`]. SILK is
 /// fixed point, so the vectorised prediction has to be byte-identical to the
 /// scalar oracle, not merely close.
-#[cfg(all(test, target_arch = "aarch64"))]
+#[cfg(all(test, all(target_arch = "aarch64", not(feature = "scalar"))))]
 mod lpc_pred_neon_tests {
     use super::*;
 

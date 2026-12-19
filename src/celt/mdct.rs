@@ -1,3 +1,5 @@
+// VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
+// condition below is false, so no SIMD kernel is compiled.
 use crate::celt::kiss_fft::{KissCpx, KissFftState, opus_fft_impl};
 use std::f32::consts::PI;
 
@@ -153,16 +155,16 @@ impl MdctLookup {
             }
         }
 
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
         mdct_pre_rotation_neon(f, f2, trig, &st.bitrev[..n4], n4, scale);
-        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
         mdct_pre_rotation_scalar(f, f2, trig, &st.bitrev[..n4], n4, scale);
 
         opus_fft_impl(st, f2);
 
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
         mdct_post_rotation_neon(f2, trig, output, n4, n2, stride);
-        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
         mdct_post_rotation_scalar(f2, trig, output, n4, n2, stride);
     }
 
@@ -197,9 +199,9 @@ impl MdctLookup {
 
         let f2 = &mut f2_buf[..n4];
 
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
         mdct_backward_pre_rotation_neon(input, f2, trig, &st.bitrev[..n4], n4, n2, stride);
-        #[cfg(not(target_arch = "aarch64"))]
+        #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
         mdct_backward_pre_rotation_scalar(input, f2, trig, &st.bitrev[..n4], n4, n2, stride);
 
         opus_fft_impl(st, f2);
@@ -208,7 +210,7 @@ impl MdctLookup {
 
         mdct_backward_post_rotation_scalar(f2, trig, output, n4, n2, overlap2);
 
-        #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+        #[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
         unsafe {
             if super::have_avx() {
                 mdct_tdac_avx(output, window, overlap);
@@ -217,13 +219,13 @@ impl MdctLookup {
             }
         }
         #[cfg(all(
-            not(any(target_arch = "x86", target_arch = "x86_64")),
-            target_arch = "aarch64"
+            not(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar")))),
+            all(target_arch = "aarch64", not(feature = "scalar"))
         ))]
         mdct_tdac_neon(output, window, overlap);
         #[cfg(all(
-            not(any(target_arch = "x86", target_arch = "x86_64")),
-            not(target_arch = "aarch64")
+            not(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar")))),
+            not(all(target_arch = "aarch64", not(feature = "scalar")))
         ))]
         mdct_tdac_scalar(output, window, overlap);
     }
@@ -232,7 +234,7 @@ impl MdctLookup {
 /// Time-domain aliasing cancellation over the overlap region: the scalar
 /// definition the AVX kernel above is pinned to, and the fallback everywhere
 /// that kernel is unavailable.
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
 fn mdct_tdac_scalar(output: &mut [f32], window: &[f32], overlap: usize) {
     for i in 0..overlap / 2 {
         let x1 = output[overlap - 1 - i];
@@ -245,7 +247,7 @@ fn mdct_tdac_scalar(output: &mut [f32], window: &[f32], overlap: usize) {
     }
 }
 
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
 fn mdct_pre_rotation_scalar(
     f: &[f32],
     f2: &mut [KissCpx],
@@ -267,7 +269,7 @@ fn mdct_pre_rotation_scalar(
     }
 }
 
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
 fn mdct_post_rotation_scalar(
     f2: &[KissCpx],
     trig: &[f32],
@@ -289,7 +291,7 @@ fn mdct_post_rotation_scalar(
     }
 }
 
-#[cfg(not(target_arch = "aarch64"))]
+#[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
 fn mdct_backward_pre_rotation_scalar(
     input: &[f32],
     f2: &mut [KissCpx],
@@ -346,7 +348,7 @@ fn mdct_backward_post_rotation_scalar(
     }
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
 #[target_feature(enable = "avx")]
 #[inline]
 unsafe fn reverse_ps_avx(v: crate::x86_intrinsics::__m256) -> crate::x86_intrinsics::__m256 {
@@ -355,7 +357,7 @@ unsafe fn reverse_ps_avx(v: crate::x86_intrinsics::__m256) -> crate::x86_intrins
     _mm256_shuffle_ps(swapped, swapped, 0b00_01_10_11)
 }
 
-#[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+#[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
 #[target_feature(enable = "avx")]
 unsafe fn mdct_tdac_avx(output: &mut [f32], window: &[f32], overlap: usize) {
     use crate::x86_intrinsics::*;
@@ -401,7 +403,7 @@ unsafe fn mdct_tdac_avx(output: &mut [f32], window: &[f32], overlap: usize) {
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 fn mdct_pre_rotation_neon(
     f: &[f32],
@@ -466,7 +468,7 @@ fn mdct_pre_rotation_neon(
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 fn mdct_post_rotation_neon(
     f2: &[KissCpx],
@@ -537,7 +539,7 @@ fn mdct_post_rotation_neon(
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 fn mdct_backward_pre_rotation_neon(
     input: &[f32],
@@ -619,7 +621,7 @@ fn mdct_backward_pre_rotation_neon(
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
 #[inline(always)]
 fn mdct_tdac_neon(output: &mut [f32], window: &[f32], overlap: usize) {
     use std::arch::aarch64::*;
@@ -965,9 +967,9 @@ mod mdct_tests {
                 }
                 #[allow(unused_mut)]
                 let mut got = vec![KissCpx::new(0.0, 0.0); n4];
-                #[cfg(target_arch = "aarch64")]
+                #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
                 mdct_pre_rotation_neon(&f, &mut got, &trig, &bitrev, n4, scale);
-                #[cfg(not(target_arch = "aarch64"))]
+                #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
                 mdct_pre_rotation_scalar(&f, &mut got, &trig, &bitrev, n4, scale);
                 let flat_g: Vec<f32> = got.iter().flat_map(|c| [c.r, c.i]).collect();
                 let flat_w: Vec<f32> = want.iter().flat_map(|c| [c.r, c.i]).collect();
@@ -989,9 +991,9 @@ mod mdct_tests {
                 }
                 #[allow(unused_mut)]
                 let mut got = vec![0.0f32; out_len];
-                #[cfg(target_arch = "aarch64")]
+                #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
                 mdct_post_rotation_neon(&f2, &trig, &mut got, n4, n2, stride);
-                #[cfg(not(target_arch = "aarch64"))]
+                #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
                 mdct_post_rotation_scalar(&f2, &trig, &mut got, n4, n2, stride);
                 close(
                     &got,
@@ -1013,9 +1015,9 @@ mod mdct_tests {
                 }
                 #[allow(unused_mut)]
                 let mut got = vec![KissCpx::new(0.0, 0.0); n4];
-                #[cfg(target_arch = "aarch64")]
+                #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
                 mdct_backward_pre_rotation_neon(&input, &mut got, &trig, &bitrev, n4, n2, stride);
-                #[cfg(not(target_arch = "aarch64"))]
+                #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
                 mdct_backward_pre_rotation_scalar(&input, &mut got, &trig, &bitrev, n4, n2, stride);
                 let flat_g: Vec<f32> = got.iter().flat_map(|c| [c.r, c.i]).collect();
                 let flat_w: Vec<f32> = want.iter().flat_map(|c| [c.r, c.i]).collect();
@@ -1071,9 +1073,9 @@ mod mdct_tests {
 
             #[allow(unused_mut)]
             let mut got = src.clone();
-            #[cfg(target_arch = "aarch64")]
+            #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
             mdct_tdac_neon(&mut got, &window, overlap);
-            #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+            #[cfg(any(all(target_arch = "x86", not(feature = "scalar")), all(target_arch = "x86_64", not(feature = "scalar"))))]
             unsafe {
                 if std::arch::is_x86_feature_detected!("avx") {
                     mdct_tdac_avx(&mut got, &window, overlap);
