@@ -3675,7 +3675,11 @@ impl CeltDecoder {
             lm as i32,
             coded_bands,
             true,
-            false,
+            // VIPER-PATCH(mono-disable-inv): a mono decoder ignores the
+            // intensity stereo phase inversion, as libopus's does
+            // (celt_decoder.c: `st->disable_inv = channels == 1`), so the
+            // downmix of an inverted band does not cancel.
+            cc == 1,
             &mut self.rng,
         );
         // Trace X values for comparison with C decoder
