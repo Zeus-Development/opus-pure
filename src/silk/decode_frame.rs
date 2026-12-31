@@ -1,3 +1,6 @@
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
 use crate::range_coder::RangeCoder;
 use crate::silk::decode_core::silk_decode_core;
 use crate::silk::decode_indices::silk_decode_indices;
@@ -19,7 +22,10 @@ pub const FLAG_DECODE_LBRR: i32 = 2;
 fn update_out_buf(ps_dec: &mut SilkDecoderState, p_out: &[i16], l: usize) {
     let mv_len = (ps_dec.ltp_mem_length - ps_dec.frame_length) as usize;
     ps_dec.out_buf.rotate_left(ps_dec.frame_length as usize);
-    ps_dec.out_buf[mv_len..mv_len + l].copy_from_slice(&p_out[..l]);
+    ps_dec
+        .out_buf
+        .at_mut(mv_len..mv_len + l)
+        .copy_from_slice(p_out.at(..l));
 }
 
 pub fn silk_decode_frame(
@@ -86,7 +92,7 @@ pub fn silk_decode_frame(
     // Ensure smooth connection of extrapolated and good frames.
     silk_plc_glue_frames(ps_dec, p_out, l);
 
-    ps_dec.lag_prev = ps_dec_ctrl.pitch_l[ps_dec.nb_subfr as usize - 1];
+    ps_dec.lag_prev = *ps_dec_ctrl.pitch_l.at(ps_dec.nb_subfr as usize - 1);
 
     *p_n = l as i32;
 

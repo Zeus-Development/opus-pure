@@ -1,7 +1,10 @@
 //! The Opus decoder.
 
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
 use crate::celt::{self, CeltDecoder};
 use crate::config::{Bandwidth, OpusMode};
+use crate::one_site::At;
 use crate::range_coder::RangeCoder;
 use crate::repacketizer;
 use crate::silk;
@@ -257,25 +260,25 @@ impl OpusDecoder {
         // Callers size `output` in whole frames, so `fit` is `out_len` in
         // practice and the clamp only reproduces the old truncation.
         let fit = out_len.min(output.len().saturating_sub(base) / channels);
-        let out = &mut output[base..base + fit * channels];
+        let out = output.at_mut(base..base + fit * channels);
 
         if stereo {
             self.silk_resampler.process(
-                &mut self.w_pcm_resampled[..out_len],
-                &self.silk_dec.l_out[..decoded_samples],
+                self.w_pcm_resampled.at_mut(..out_len),
+                self.silk_dec.l_out.at(..decoded_samples),
                 decoded_samples as i32,
             );
             for (frame, &v) in out
                 .as_chunks_mut::<2>()
                 .0
                 .iter_mut()
-                .zip(&self.w_pcm_resampled[..fit])
+                .zip(self.w_pcm_resampled.at(..fit))
             {
                 frame[0] = v as f32 / 32768.0;
             }
             // Right (reuse the scratch)
             self.silk_resampler_r.process(
-                &mut self.w_pcm_resampled[..out_len],
+                self.w_pcm_resampled.at_mut(..out_len),
                 &self.silk_dec.r_out[..decoded_samples],
                 decoded_samples as i32,
             );
@@ -283,7 +286,7 @@ impl OpusDecoder {
                 .as_chunks_mut::<2>()
                 .0
                 .iter_mut()
-                .zip(&self.w_pcm_resampled[..fit])
+                .zip(self.w_pcm_resampled.at(..fit))
             {
                 frame[1] = v as f32 / 32768.0;
             }
@@ -295,13 +298,13 @@ impl OpusDecoder {
                     &mut self.w_pcm_resampled,
                 );
                 silk_res.process(
-                    &mut pcm_out[..out_len],
-                    &pcm_i16[1..1 + decoded_samples],
+                    pcm_out.at_mut(..out_len),
+                    pcm_i16.at(1..1 + decoded_samples),
                     decoded_samples as i32,
                 );
             }
             if channels == 1 {
-                for (o, &v) in out.iter_mut().zip(&self.w_pcm_resampled[..fit]) {
+                for (o, &v) in out.iter_mut().zip(self.w_pcm_resampled.at(..fit)) {
                     *o = v as f32 / 32768.0;
                 }
             } else {
@@ -309,7 +312,7 @@ impl OpusDecoder {
                     .as_chunks_mut::<2>()
                     .0
                     .iter_mut()
-                    .zip(&self.w_pcm_resampled[..fit])
+                    .zip(self.w_pcm_resampled.at(..fit))
                 {
                     let f = v as f32 / 32768.0;
                     frame[0] = f;
@@ -321,15 +324,15 @@ impl OpusDecoder {
                 // dec_API.c:351-355). Its output overwrites channel 1,
                 // which is numerically ~identical to the left here.
                 self.silk_resampler_r.process(
-                    &mut self.w_pcm_resampled[..out_len],
-                    &self.w_pcm_i16[1..1 + decoded_samples],
+                    self.w_pcm_resampled.at_mut(..out_len),
+                    self.w_pcm_i16.at(1..1 + decoded_samples),
                     decoded_samples as i32,
                 );
                 for (frame, &v) in out
                     .as_chunks_mut::<2>()
                     .0
                     .iter_mut()
-                    .zip(&self.w_pcm_resampled[..fit])
+                    .zip(self.w_pcm_resampled.at(..fit))
                 {
                     frame[1] = v as f32 / 32768.0;
                 }
@@ -363,7 +366,7 @@ impl OpusDecoder {
             while done < frame_size {
                 let take = longest.min(frame_size - done);
                 let span = done * self.channels..(done + take) * self.channels;
-                self.decode_plc(take, &mut output[span])?;
+                self.decode_plc(take, output.at_mut(span))?;
                 done += take;
             }
             return Ok(frame_size);
@@ -434,11 +437,11 @@ impl OpusDecoder {
         if scratch.len() < need {
             scratch.resize(need, 0.0);
         }
-        scratch[..need].fill(0.0);
+        scratch.at_mut(..need).fill(0.0);
         let conceal = self.conceal_silk(&mut scratch, frame_ms, n_silk, internal_sub);
         if conceal.is_ok() {
             let copy = out_samples.min(need);
-            output[..copy].copy_from_slice(&scratch[..copy]);
+            output.at_mut(..copy).copy_from_slice(&scratch[..copy]);
         }
         self.w_plc = scratch;
         conceal?;
@@ -457,7 +460,11 @@ impl OpusDecoder {
                 HYBRID_START_BAND,
                 self.celt_end_band,
             );
-            for (o, c) in output[..out_samples].iter_mut().zip(&celt[..out_samples]) {
+            for (o, c) in output
+                .at_mut(..out_samples)
+                .iter_mut()
+                .zip(celt.at(..out_samples))
+            {
                 *o += *c;
             }
             self.w_plc_celt = celt;
@@ -483,11 +490,11 @@ impl OpusDecoder {
             if n16 + 2 > self.w_pcm_i16.len() {
                 return Err(Error::InvalidPacket("opus PLC: frame exceeds buffer"));
             }
-            self.w_pcm_i16[0] = self.silk_s_mid[0];
-            self.w_pcm_i16[1] = self.silk_s_mid[1];
+            *self.w_pcm_i16.at_mut(0) = self.silk_s_mid[0];
+            *self.w_pcm_i16.at_mut(1) = self.silk_s_mid[1];
             let ret = self.silk_dec.decode(
                 &mut rc,
-                &mut self.w_pcm_i16[2..n16 + 2],
+                self.w_pcm_i16.at_mut(2..n16 + 2),
                 silk::decode_frame::FLAG_PACKET_LOST,
                 sf == 0,
                 frame_ms,
@@ -498,8 +505,8 @@ impl OpusDecoder {
             }
             let dec = ret as usize;
             if dec >= 2 {
-                self.silk_s_mid[0] = self.w_pcm_i16[dec];
-                self.silk_s_mid[1] = self.w_pcm_i16[dec + 1];
+                self.silk_s_mid[0] = *self.w_pcm_i16.at(dec);
+                self.silk_s_mid[1] = *self.w_pcm_i16.at(dec + 1);
             }
             // A stereo stream conceals both channels and reconstructs L/R the
             // same way a decoded frame does. Writing the mid to both outputs
@@ -573,16 +580,18 @@ impl OpusDecoder {
         let ch = self.channels;
         let trans = &self.w_transition;
         let head = if sub_frame_size >= f5 {
-            region[..f2_5 * ch].copy_from_slice(&trans[..f2_5 * ch]);
+            region
+                .at_mut(..f2_5 * ch)
+                .copy_from_slice(trans.at(..f2_5 * ch));
             f2_5
         } else {
             0
         };
         for i in 0..f2_5 {
-            let w = window[i * inc] * window[i * inc];
+            let w = *window.at(i * inc) * window[i * inc];
             for c in 0..ch {
                 let idx = (head + i) * ch + c;
-                region[idx] = w * region[idx] + (1.0 - w) * trans[idx];
+                region[idx] = w * *region.at(idx) + (1.0 - w) * *trans.at(idx);
             }
         }
     }
@@ -864,7 +873,7 @@ impl OpusDecoder {
         soft_clip: bool,
     ) -> Result<usize> {
         let produced = self.decode_impl(input, frame_size, output)?;
-        self.finish(&mut output[..produced * self.channels], soft_clip);
+        self.finish(output.at_mut(..produced * self.channels), soft_clip);
         Ok(produced)
     }
 
@@ -1202,10 +1211,10 @@ impl OpusDecoder {
                             // [0..2] and decode at offset 2, matching libopus's
                             // samplesOut1_tmp[n][2] layout.
                             pcm_i16[0] = s_mid[0];
-                            pcm_i16[1] = s_mid[1];
+                            *pcm_i16.at_mut(1) = s_mid[1];
                             silk_dec.decode(
                                 &mut rc,
-                                &mut pcm_i16[2..pcm_i16_len + 2],
+                                pcm_i16.at_mut(2..pcm_i16_len + 2),
                                 silk::decode_frame::FLAG_DECODE_NORMAL,
                                 sf == 0,
                                 frame_duration_ms,
@@ -1220,8 +1229,8 @@ impl OpusDecoder {
                         let decoded_samples = ret as usize;
                         // Carry the last two decoded samples as next frame's sMid.
                         if decoded_samples >= 2 {
-                            self.silk_s_mid[0] = self.w_pcm_i16[decoded_samples];
-                            self.silk_s_mid[1] = self.w_pcm_i16[decoded_samples + 1];
+                            self.silk_s_mid[0] = *self.w_pcm_i16.at(decoded_samples);
+                            self.silk_s_mid[1] = *self.w_pcm_i16.at(decoded_samples + 1);
                         }
                         let base = out_start + silk_off * self.channels;
 
@@ -1273,11 +1282,11 @@ impl OpusDecoder {
                     // the hybrid->SILK silence frame to keep libopus state order.
                     if redundancy && celt_to_silk {
                         redundant_rng = self.decode_redundant_celt(
-                            &payload[plen - red_bytes..],
+                            payload.at(plen - red_bytes..),
                             false,
                             packet_channels,
                             red_end_band,
-                            &mut red_buf[..f5 * self.channels],
+                            red_buf.at_mut(..f5 * self.channels),
                         );
                     }
                     // Hybrid->SILK transition: let the CELT MDCT fade out by
@@ -1296,12 +1305,12 @@ impl OpusDecoder {
                             &mut src,
                             16,
                             f2_5,
-                            &mut sil_buf[..f2_5 * self.channels],
+                            sil_buf.at_mut(..f2_5 * self.channels),
                             0,
                             red_end_band,
                         );
-                        let region = &mut output[out_start..out_start + sub_output_len];
-                        for (o, s) in region.iter_mut().zip(&sil_buf[..f2_5 * self.channels]) {
+                        let region = output.at_mut(out_start..out_start + sub_output_len);
+                        for (o, s) in region.iter_mut().zip(sil_buf.at(..f2_5 * self.channels)) {
                             *o += *s;
                         }
                     }
@@ -1310,16 +1319,16 @@ impl OpusDecoder {
                     // change skips its reset when prev_redundancy is set).
                     if redundancy && !celt_to_silk {
                         redundant_rng = self.decode_redundant_celt(
-                            &payload[plen - red_bytes..],
+                            payload.at(plen - red_bytes..),
                             true,
                             packet_channels,
                             red_end_band,
-                            &mut red_buf[..f5 * self.channels],
+                            red_buf.at_mut(..f5 * self.channels),
                         );
                     }
                     if redundancy {
                         let window = celt::modes::default_mode().window;
-                        let region = &mut output[out_start..out_start + sub_output_len];
+                        let region = output.at_mut(out_start..out_start + sub_output_len);
                         if celt_to_silk {
                             redundancy_fade_start(region, &red_buf, f2_5, self.channels, window);
                         } else {
@@ -1335,7 +1344,7 @@ impl OpusDecoder {
                     }
                     if fade_transition {
                         self.apply_transition(
-                            &mut output[out_start..out_start + sub_output_len],
+                            output.at_mut(out_start..out_start + sub_output_len),
                             sub_frame_size,
                         );
                     }
@@ -1386,14 +1395,14 @@ impl OpusDecoder {
                         &mut rc,
                         total_bits,
                         sub_frame_size,
-                        &mut output[out_start..out_end],
+                        output.at_mut(out_start..out_end),
                         0,
                         celt_end_band,
                     );
                     self.last_range = rc.rng;
                 }
                 if transition {
-                    self.apply_transition(&mut output[..sub_output_len], sub_frame_size);
+                    self.apply_transition(output.at_mut(..sub_output_len), sub_frame_size);
                 }
                 self.prev_mode = Some(OpusMode::CeltOnly);
                 Ok(frame_size)
@@ -1439,10 +1448,10 @@ impl OpusDecoder {
                     let ret = {
                         let (silk_dec, pcm_i16) = (&mut self.silk_dec, &mut self.w_pcm_i16);
                         pcm_i16[0] = s_mid[0];
-                        pcm_i16[1] = s_mid[1];
+                        *pcm_i16.at_mut(1) = s_mid[1];
                         silk_dec.decode(
                             &mut rc,
-                            &mut pcm_i16[2..pcm_silk_i16_len + 2],
+                            pcm_i16.at_mut(2..pcm_silk_i16_len + 2),
                             silk::decode_frame::FLAG_DECODE_NORMAL,
                             true,
                             frame_duration_ms,
@@ -1455,12 +1464,12 @@ impl OpusDecoder {
                     }
 
                     let silk_out_len = sub_frame_size * self.channels;
-                    self.w_silk_out[..silk_out_len].fill(0.0);
+                    self.w_silk_out.at_mut(..silk_out_len).fill(0.0);
                     if ret > 0 {
                         let decoded_samples = ret as usize;
                         if decoded_samples >= 2 {
-                            self.silk_s_mid[0] = self.w_pcm_i16[decoded_samples];
-                            self.silk_s_mid[1] = self.w_pcm_i16[decoded_samples + 1];
+                            self.silk_s_mid[0] = *self.w_pcm_i16.at(decoded_samples);
+                            self.silk_s_mid[1] = *self.w_pcm_i16.at(decoded_samples + 1);
                         }
                         let ratio = self.sampling_rate as f64 / internal_sample_rate as f64;
                         let out_len =
@@ -1470,45 +1479,46 @@ impl OpusDecoder {
                             // Stereo low band: L/R from dec_api (already in the
                             // 1-sample-delay layout), each through its own resampler.
                             self.silk_resampler.process(
-                                &mut self.w_pcm_resampled[..out_len],
-                                &self.silk_dec.l_out[..decoded_samples],
+                                self.w_pcm_resampled.at_mut(..out_len),
+                                self.silk_dec.l_out.at(..decoded_samples),
                                 decoded_samples as i32,
                             );
                             for i in 0..out_len {
-                                self.w_silk_out[i * 2] = self.w_pcm_resampled[i] as f32 / 32768.0;
+                                *self.w_silk_out.at_mut(i * 2) =
+                                    *self.w_pcm_resampled.at(i) as f32 / 32768.0;
                             }
                             self.silk_resampler_r.process(
-                                &mut self.w_pcm_resampled[..out_len],
+                                self.w_pcm_resampled.at_mut(..out_len),
                                 &self.silk_dec.r_out[..decoded_samples],
                                 decoded_samples as i32,
                             );
                             for i in 0..out_len {
-                                self.w_silk_out[i * 2 + 1] =
-                                    self.w_pcm_resampled[i] as f32 / 32768.0;
+                                *self.w_silk_out.at_mut(i * 2 + 1) =
+                                    *self.w_pcm_resampled.at(i) as f32 / 32768.0;
                             }
                         } else {
                             self.silk_resampler.process(
-                                &mut self.w_pcm_resampled[..out_len],
-                                &self.w_pcm_i16[1..1 + decoded_samples],
+                                self.w_pcm_resampled.at_mut(..out_len),
+                                self.w_pcm_i16.at(1..1 + decoded_samples),
                                 decoded_samples as i32,
                             );
                             for i in 0..out_len {
-                                let v = self.w_pcm_resampled[i] as f32 / 32768.0;
+                                let v = *self.w_pcm_resampled.at(i) as f32 / 32768.0;
                                 for ch in 0..self.channels {
-                                    self.w_silk_out[i * self.channels + ch] = v;
+                                    *self.w_silk_out.at_mut(i * self.channels + ch) = v;
                                 }
                             }
                             // Mono packet, stereo output: keep the right-channel
                             // resampler continuous (libopus dec_API.c:351-355).
                             if self.channels == 2 {
                                 self.silk_resampler_r.process(
-                                    &mut self.w_pcm_resampled[..out_len],
-                                    &self.w_pcm_i16[1..1 + decoded_samples],
+                                    self.w_pcm_resampled.at_mut(..out_len),
+                                    self.w_pcm_i16.at(1..1 + decoded_samples),
                                     decoded_samples as i32,
                                 );
                                 for i in 0..out_len {
-                                    self.w_silk_out[i * 2 + 1] =
-                                        self.w_pcm_resampled[i] as f32 / 32768.0;
+                                    *self.w_silk_out.at_mut(i * 2 + 1) =
+                                        *self.w_pcm_resampled.at(i) as f32 / 32768.0;
                                 }
                             }
                         }
@@ -1569,11 +1579,11 @@ impl OpusDecoder {
                     // continuing the prior CELT state (fade-out of previous CELT).
                     if do_red && celt_to_silk {
                         redundant_rng = self.decode_redundant_celt(
-                            &payload[plen - red_bytes..],
+                            payload.at(plen - red_bytes..),
                             false,
                             packet_channels,
                             red_end_band,
-                            &mut red_buf[..f5 * self.channels],
+                            red_buf.at_mut(..f5 * self.channels),
                         );
                     }
 
@@ -1594,7 +1604,7 @@ impl OpusDecoder {
                             &mut rc,
                             total_bits,
                             sub_frame_size,
-                            &mut celt_out[..silk_out_len],
+                            celt_out.at_mut(..silk_out_len),
                             17,
                             celt_end_band,
                         );
@@ -1603,23 +1613,24 @@ impl OpusDecoder {
                     let out_start = fi * silk_out_len;
                     let total = silk_out_len.min(output.len() - out_start);
                     for j in 0..total {
-                        output[out_start + j] = self.w_silk_out[j] + self.w_celt_out[j];
+                        *output.at_mut(out_start + j) =
+                            *self.w_silk_out.at(j) + *self.w_celt_out.at(j);
                     }
 
                     // SILK->CELT: reset + decode the redundant frame AFTER the main
                     // decode; it primes the CELT state for the upcoming CELT mode.
                     if do_red && !celt_to_silk {
                         redundant_rng = self.decode_redundant_celt(
-                            &payload[plen - red_bytes..],
+                            payload.at(plen - red_bytes..),
                             true,
                             packet_channels,
                             red_end_band,
-                            &mut red_buf[..f5 * self.channels],
+                            red_buf.at_mut(..f5 * self.channels),
                         );
                     }
                     if do_red {
                         let window = celt::modes::default_mode().window;
-                        let region = &mut output[out_start..out_start + silk_out_len];
+                        let region = output.at_mut(out_start..out_start + silk_out_len);
                         if celt_to_silk {
                             redundancy_fade_start(region, &red_buf, f2_5, self.channels, window);
                         } else {
@@ -1635,7 +1646,7 @@ impl OpusDecoder {
                     }
                     if fade_transition {
                         self.apply_transition(
-                            &mut output[out_start..out_start + silk_out_len],
+                            output.at_mut(out_start..out_start + silk_out_len),
                             sub_frame_size,
                         );
                     }
@@ -1724,12 +1735,13 @@ fn redundancy_fade_start(
     channels: usize,
     window: &[f32],
 ) {
-    out[..f2_5 * channels].copy_from_slice(&red[..f2_5 * channels]);
+    out.at_mut(..f2_5 * channels)
+        .copy_from_slice(red.at(..f2_5 * channels));
     for i in 0..f2_5 {
-        let w = window[i] * window[i];
+        let w = *window.at(i) * window[i];
         for c in 0..channels {
             let idx = (f2_5 + i) * channels + c;
-            out[idx] = (1.0 - w) * red[idx] + w * out[idx];
+            out[idx] = (1.0 - w) * *red.at(idx) + w * *out.at(idx);
         }
     }
 }
@@ -1754,10 +1766,10 @@ fn redundancy_fade_end(
     window: &[f32],
 ) {
     for i in 0..f2_5 {
-        let w = window[i] * window[i];
+        let w = *window.at(i) * window[i];
         for c in 0..channels {
             let idx = (frame_samples - f2_5 + i) * channels + c;
-            out[idx] = (1.0 - w) * out[idx] + w * red[(f2_5 + i) * channels + c];
+            out[idx] = (1.0 - w) * *out.at(idx) + w * *red.at((f2_5 + i) * channels + c);
         }
     }
 }

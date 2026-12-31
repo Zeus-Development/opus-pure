@@ -36,6 +36,10 @@
 //!
 //! [`OpusDecoder::decode_s16`]: crate::OpusDecoder::decode_s16
 
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
+
 /// Carries the soft-clipping curve across frame boundaries for one stream.
 ///
 /// One per decoder, or per stream if you are clipping several. Construct it
@@ -98,7 +102,7 @@ impl SoftClip {
         // below is fitted over; outside it the fit's derivative is zero, so
         // clamping here introduces no discontinuity that the curve would then
         // have to smooth (libopus `opus_limit2_checkwithin1`).
-        for s in &mut pcm[..n * channels] {
+        for s in pcm.at_mut(..n * channels) {
             *s = if *s > -2.0 { *s } else { -2.0 };
             *s = if *s < 2.0 { *s } else { 2.0 };
         }
@@ -121,7 +125,7 @@ fn clip_channel(pcm: &mut [f32], n: usize, channels: usize, c: usize, carried: f
     // the signal crosses zero, which is where the peak it was fitted to ends.
     // A zero `a` stops this immediately, since `x * 0.0 >= 0.0`.
     for i in 0..n {
-        let x = pcm[at(i)];
+        let x = *pcm.at(at(i));
         if x * a >= 0.0 {
             break;
         }
@@ -137,7 +141,7 @@ fn clip_channel(pcm: &mut [f32], n: usize, channels: usize, c: usize, carried: f
         // range and needs no curve.
         let mut peak = curr;
         while peak < n {
-            let x = pcm[at(peak)];
+            let x = *pcm.at(at(peak));
             // Kept as the two comparisons libopus writes rather than a range
             // test: the clamp above has already removed any NaN, on which the
             // two spellings would disagree.
@@ -155,15 +159,15 @@ fn clip_channel(pcm: &mut [f32], n: usize, channels: usize, c: usize, carried: f
 
         // Widen to the zero crossings either side: the curve has to span a
         // whole excursion, or its ends would not meet the signal smoothly.
-        let x_peak = pcm[at(peak)];
+        let x_peak = *pcm.at(at(peak));
         let mut start = peak;
         let mut end = peak;
         let mut maxval = x_peak.abs();
         let mut peak_pos = peak;
-        while start > 0 && x_peak * pcm[at(start - 1)] >= 0.0 {
+        while start > 0 && x_peak * *pcm.at(at(start - 1)) >= 0.0 {
             start -= 1;
         }
-        while end < n && x_peak * pcm[at(end)] >= 0.0 {
+        while end < n && x_peak * *pcm.at(at(end)) >= 0.0 {
             let mag = pcm[at(end)].abs();
             if mag > maxval {
                 maxval = mag;
@@ -188,7 +192,7 @@ fn clip_channel(pcm: &mut [f32], n: usize, channels: usize, c: usize, carried: f
         }
 
         for i in start..end {
-            let x = pcm[at(i)];
+            let x = *pcm.at(at(i));
             pcm[at(i)] = x + a * x * x;
         }
 
@@ -200,7 +204,7 @@ fn clip_channel(pcm: &mut [f32], n: usize, channels: usize, c: usize, carried: f
             let delta = offset / peak_pos as f32;
             for i in curr..peak_pos {
                 offset -= delta;
-                pcm[at(i)] += offset;
+                *pcm.at_mut(at(i)) += offset;
                 pcm[at(i)] = pcm[at(i)].clamp(-1.0, 1.0);
             }
         }

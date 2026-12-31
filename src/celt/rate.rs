@@ -1,4 +1,7 @@
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
 use crate::celt::modes::CeltMode;
+use crate::one_site::At;
 use crate::range_coder::BITRES;
 use crate::range_coder::RangeCoder;
 use std::cmp::{max, min};
@@ -28,16 +31,16 @@ pub fn get_pulses(i: i32) -> i32 {
 pub fn bits2pulses(m: &CeltMode, band: usize, mut lm: i32, bits: i32) -> i32 {
     lm += 1;
     let idx = lm as usize * m.nb_ebands + band;
-    let cache_index = m.cache.index[idx];
+    let cache_index = *m.cache.index.at(idx);
     if cache_index < 0 {
         return 0;
     }
     // `cache[0]` is the highest index the search can reach, so trimming the
     // slice to that length up front bounds every read in the loop below and
     // costs one check instead of one per iteration.
-    let cache = &m.cache.bits[cache_index as usize..];
-    let mut hi = cache[0] as i32;
-    let cache = &cache[..=hi as usize];
+    let cache = m.cache.bits.at(cache_index as usize..);
+    let mut hi = *cache.at(0) as i32;
+    let cache = cache.at(..=hi as usize);
 
     let mut lo = 0i32;
     let bits = bits - 1; // bits--
@@ -45,7 +48,7 @@ pub fn bits2pulses(m: &CeltMode, band: usize, mut lm: i32, bits: i32) -> i32 {
     for _ in 0..6 {
         // LOG_MAX_PSEUDO = 6
         let mid = (lo + hi + 1) >> 1; // round up, matches C
-        if cache[mid as usize] as i32 >= bits {
+        if *cache.at(mid as usize) as i32 >= bits {
             hi = mid;
         } else {
             lo = mid;
@@ -55,9 +58,9 @@ pub fn bits2pulses(m: &CeltMode, band: usize, mut lm: i32, bits: i32) -> i32 {
     let lo_val = if lo == 0 {
         -1i32
     } else {
-        cache[lo as usize] as i32
+        *cache.at(lo as usize) as i32
     };
-    let hi_val = cache[hi as usize] as i32;
+    let hi_val = *cache.at(hi as usize) as i32;
     if bits - lo_val <= hi_val - bits {
         lo
     } else {
@@ -72,13 +75,13 @@ pub fn pulses2bits(m: &CeltMode, band: usize, mut lm: i32, pulses: i32) -> i32 {
     }
     lm += 1;
     let idx = lm as usize * m.nb_ebands + band;
-    let cache_index = m.cache.index[idx];
+    let cache_index = *m.cache.index.at(idx);
     if cache_index < 0 {
         return 0;
     }
-    let cache = &m.cache.bits[cache_index as usize..];
+    let cache = m.cache.bits.at(cache_index as usize..);
 
-    (cache[pulses as usize] as i32) + 1
+    (*cache.at(pulses as usize) as i32) + 1
 }
 
 pub fn clt_compute_allocation(
@@ -116,7 +119,7 @@ pub fn clt_compute_allocation(
     let mut intensity_rsv = 0;
     let mut dual_stereo_rsv = 0;
     if c == 2 {
-        intensity_rsv = LOG2_FRAC_TABLE[end - start] as i32;
+        intensity_rsv = *LOG2_FRAC_TABLE.at(end - start) as i32;
         if intensity_rsv > total {
             intensity_rsv = 0;
         } else {
@@ -131,14 +134,14 @@ pub fn clt_compute_allocation(
     }
 
     let mut thresh_buf = [0i32; MAX_EBANDS];
-    let thresh = &mut thresh_buf[..nb_ebands];
+    let thresh = thresh_buf.at_mut(..nb_ebands);
     let mut trim_offset_buf = [0i32; MAX_EBANDS];
     let trim_offset = &mut trim_offset_buf[..nb_ebands];
 
     for j in start..end {
-        thresh[j] = max(
+        *thresh.at_mut(j) = max(
             c << BITRES,
-            ((3 * (m.e_bands[j + 1] - m.e_bands[j]) as i32) << (lm + BITRES)) >> 4,
+            ((3 * (*m.e_bands.at(j + 1) - m.e_bands[j]) as i32) << (lm + BITRES)) >> 4,
         );
         trim_offset[j] = (c
             * (m.e_bands[j + 1] - m.e_bands[j]) as i32
@@ -158,14 +161,14 @@ pub fn clt_compute_allocation(
         let mut psum = 0;
         let mid = (lo + hi) >> 1;
         for j in (start..end).rev() {
-            let n = (m.e_bands[j + 1] - m.e_bands[j]) as i32;
-            let raw = m.alloc_vectors[mid as usize * m.alloc_stride + j] as i32;
+            let n = (*m.e_bands.at(j + 1) - m.e_bands[j]) as i32;
+            let raw = *m.alloc_vectors.at(mid as usize * m.alloc_stride + j) as i32;
             let mut bitsj = (c * n * raw) << lm >> 2;
             if bitsj > 0 {
-                bitsj = max(0, bitsj + trim_offset[j]);
+                bitsj = max(0, bitsj + *trim_offset.at(j));
             }
-            bitsj += offsets[j];
-            if bitsj >= thresh[j] || done {
+            bitsj += *offsets.at(j);
+            if bitsj >= *thresh.at(j) || done {
                 done = true;
                 psum += min(bitsj, cap[j]);
             } else if bitsj >= (c << BITRES) {
@@ -188,29 +191,30 @@ pub fn clt_compute_allocation(
     let bits2 = &mut bits2_buf[..nb_ebands];
 
     for j in start..end {
-        let n = (m.e_bands[j + 1] - m.e_bands[j]) as i32;
-        let mut bits1j = (c * n * m.alloc_vectors[lo_final * m.alloc_stride + j] as i32) << lm >> 2;
+        let n = (*m.e_bands.at(j + 1) - m.e_bands[j]) as i32;
+        let mut bits1j =
+            (c * n * *m.alloc_vectors.at(lo_final * m.alloc_stride + j) as i32) << lm >> 2;
         let mut bits2j = if hi_final >= m.nb_alloc_vectors {
-            cap[j]
+            *cap.at(j)
         } else {
-            (c * n * m.alloc_vectors[hi_final * m.alloc_stride + j] as i32) << lm >> 2
+            (c * n * *m.alloc_vectors.at(hi_final * m.alloc_stride + j) as i32) << lm >> 2
         };
 
         if bits1j > 0 {
-            bits1j = max(0, bits1j + trim_offset[j]);
+            bits1j = max(0, bits1j + *trim_offset.at(j));
         }
         if bits2j > 0 {
-            bits2j = max(0, bits2j + trim_offset[j]);
+            bits2j = max(0, bits2j + *trim_offset.at(j));
         }
         if lo_final > 0 {
-            bits1j += offsets[j];
+            bits1j += *offsets.at(j);
         }
-        bits2j += offsets[j];
+        bits2j += *offsets.at(j);
         if offsets[j] > 0 {
             skip_start = j;
         }
         bits2j = max(0, bits2j - bits1j);
-        bits1[j] = bits1j;
+        *bits1.at_mut(j) = bits1j;
         bits2[j] = bits2j;
     }
 
@@ -283,10 +287,10 @@ fn interp_bits2pulses(
         psum = 0;
         let mut done = false;
         for j in (start..end).rev() {
-            let tmp = bits1[j] + ((mid * bits2[j]) >> 6);
+            let tmp = *bits1.at(j) + ((mid * bits2[j]) >> 6);
             if tmp >= thresh[j] || done {
                 done = true;
-                psum += min(tmp, cap[j]);
+                psum += min(tmp, *cap.at(j));
             } else if tmp >= alloc_floor {
                 psum += alloc_floor;
             }
@@ -300,7 +304,7 @@ fn interp_bits2pulses(
     psum = 0;
     let mut done = false;
     for j in (start..end).rev() {
-        let mut tmp = bits1[j] + ((lo * bits2[j]) >> 6);
+        let mut tmp = *bits1.at(j) + ((lo * bits2[j]) >> 6);
         if tmp < thresh[j] && !done {
             if tmp >= alloc_floor {
                 tmp = alloc_floor;
@@ -310,7 +314,7 @@ fn interp_bits2pulses(
         } else {
             done = true;
         }
-        tmp = min(tmp, cap[j]);
+        tmp = min(tmp, *cap.at(j));
         bits[j] = tmp;
         psum += tmp;
     }
@@ -328,12 +332,12 @@ fn interp_bits2pulses(
         }
 
         let left = total_with_rsv - psum;
-        let nb_samples = (m.e_bands[coded_bands] - m.e_bands[start]) as i32;
+        let nb_samples = (*m.e_bands.at(coded_bands) - m.e_bands[start]) as i32;
         let percoeff = left / nb_samples;
         let left_rem = left - nb_samples * percoeff;
         let rem = max(left_rem - (m.e_bands[j] - m.e_bands[start]) as i32, 0);
         let band_width = (m.e_bands[coded_bands] - m.e_bands[j]) as i32;
-        let mut band_bits = bits[j] + percoeff * band_width + rem;
+        let mut band_bits = *bits.at(j) + percoeff * band_width + rem;
 
         if band_bits >= max(thresh[j], alloc_floor + (1 << BITRES)) {
             if encode {
@@ -361,7 +365,7 @@ fn interp_bits2pulses(
         }
         psum -= bits[j] + intensity_rsv;
         if intensity_rsv > 0 {
-            intensity_rsv = LOG2_FRAC_TABLE[j - start] as i32;
+            intensity_rsv = *LOG2_FRAC_TABLE.at(j - start) as i32;
         }
         psum += intensity_rsv;
         if band_bits >= alloc_floor {
@@ -403,22 +407,23 @@ fn interp_bits2pulses(
     }
 
     let mut left = total_with_rsv - psum;
-    let nb_samples = (m.e_bands[coded_bands] - m.e_bands[start]) as i32;
+    let nb_samples = (*m.e_bands.at(coded_bands) - *m.e_bands.at(start)) as i32;
     let percoeff = left / nb_samples;
     left -= nb_samples * percoeff;
-    for (j, bits_j) in bits[start..coded_bands]
+    for (j, bits_j) in bits
+        .at_mut(start..coded_bands)
         .iter_mut()
         .enumerate()
         .map(|(i, v)| (i + start, v))
     {
-        *bits_j += percoeff * (m.e_bands[j + 1] - m.e_bands[j]) as i32;
+        *bits_j += percoeff * (*m.e_bands.at(j + 1) - m.e_bands[j]) as i32;
     }
     for (j, bits_j) in bits[start..coded_bands]
         .iter_mut()
         .enumerate()
         .map(|(i, v)| (i + start, v))
     {
-        let tmp = min(left, (m.e_bands[j + 1] - m.e_bands[j]) as i32);
+        let tmp = min(left, (*m.e_bands.at(j + 1) - m.e_bands[j]) as i32);
         *bits_j += tmp;
         left -= tmp;
     }
@@ -431,7 +436,7 @@ fn interp_bits2pulses(
 
         let mut excess;
         if n > 1 {
-            excess = max(bit - cap[j], 0);
+            excess = max(bit - *cap.at(j), 0);
             bits[j] = bit - excess;
 
             let den = c * n
@@ -440,7 +445,7 @@ fn interp_bits2pulses(
                 } else {
                     0
                 });
-            let nc_log_n = den * (m.log_n[j] as i32 + log_m);
+            let nc_log_n = den * (*m.log_n.at(j) as i32 + log_m);
             let mut offset = (nc_log_n >> 1) - den * FINE_OFFSET;
 
             if n == 2 {
@@ -453,7 +458,7 @@ fn interp_bits2pulses(
                 offset += nc_log_n >> 3;
             }
 
-            ebits[j] = max(0, bits[j] + offset + (den << (BITRES - 1)));
+            *ebits.at_mut(j) = max(0, bits[j] + offset + (den << (BITRES - 1)));
 
             let num = ebits[j];
             if den > 0 {
@@ -475,27 +480,27 @@ fn interp_bits2pulses(
         } else {
             excess = max(0, bit - (c << BITRES));
             bits[j] = bit - excess;
-            ebits[j] = 0;
+            *ebits.at_mut(j) = 0;
             fine_priority[j] = 1;
         }
 
         if excess > 0 {
-            let extra_fine = min(excess >> (stereo + BITRES), MAX_FINE_BITS - ebits[j]);
+            let extra_fine = min(excess >> (stereo + BITRES), MAX_FINE_BITS - *ebits.at(j));
             ebits[j] += extra_fine;
             let extra_bits = (extra_fine * c) << BITRES;
             fine_priority[j] = if extra_bits >= excess - balance { 1 } else { 0 };
             excess -= extra_bits;
         }
         balance = excess;
-        pulses[j] = bits[j];
+        *pulses.at_mut(j) = bits[j];
     }
     *balance_out = balance;
 
     for j in coded_bands..end {
-        ebits[j] = bits[j] >> stereo >> BITRES;
+        *ebits.at_mut(j) = *bits.at(j) >> stereo >> BITRES;
         bits[j] = 0;
         fine_priority[j] = if ebits[j] < 1 { 1 } else { 0 };
-        pulses[j] = 0;
+        *pulses.at_mut(j) = 0;
     }
 
     coded_bands as i32

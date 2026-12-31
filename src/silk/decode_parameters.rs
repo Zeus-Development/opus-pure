@@ -1,3 +1,6 @@
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
 use crate::silk::decoder_structs::{SilkDecoderControl, SilkDecoderState};
 use crate::silk::define::*;
 use crate::silk::gain_quant::silk_gains_dequant;
@@ -38,7 +41,7 @@ fn silk_decode_pitch(
             crate::silk::tables::SILK_CB_LAGS_STAGE3_10_MS[k % 2]
                 [contour_index % PE_NB_CBKS_STAGE3_10MS] as i32
         };
-        pitch_l[k] = (lag + delta).max(min_lag).min(max_lag);
+        *pitch_l.at_mut(k) = (lag + delta).max(min_lag).min(max_lag);
     }
 }
 
@@ -80,7 +83,7 @@ pub fn silk_decode_parameters(
 
     if ps_dec.indices.nlsf_interp_coef_q2 < 4 {
         for i in 0..ps_dec.lpc_order as usize {
-            p_nlsf0_q15[i] = ps_dec.prev_nlsf_q15[i]
+            p_nlsf0_q15[i] = *ps_dec.prev_nlsf_q15.at(i)
                 + (((ps_dec.indices.nlsf_interp_coef_q2 as i32)
                     * (p_nlsf_q15[i] as i32 - ps_dec.prev_nlsf_q15[i] as i32))
                     >> 2) as i16;
@@ -119,21 +122,21 @@ pub fn silk_decode_parameters(
             ps_dec.nb_subfr,
         );
 
-        let cbk_ptr_q7 = SILK_LTP_VQ_PTRS_Q7[ps_dec.indices.per_index as usize];
+        let cbk_ptr_q7 = *SILK_LTP_VQ_PTRS_Q7.at(ps_dec.indices.per_index as usize);
 
         for k in 0..ps_dec.nb_subfr as usize {
             let ix = ps_dec.indices.ltp_index[k] as usize;
             for i in 0..LTP_ORDER {
                 ps_dec_ctrl.ltp_coef_q14[k * LTP_ORDER + i] =
-                    ((cbk_ptr_q7[ix][i] as i32) << 7) as i16;
+                    ((*cbk_ptr_q7.at(ix).at(i) as i32) << 7) as i16;
             }
         }
 
         let ix = ps_dec.indices.ltp_scale_index as usize;
-        ps_dec_ctrl.ltp_scale_q14 = SILK_LTP_SCALES_TABLE_Q14[ix] as i32;
+        ps_dec_ctrl.ltp_scale_q14 = *SILK_LTP_SCALES_TABLE_Q14.at(ix) as i32;
     } else {
         for i in 0..ps_dec.nb_subfr as usize {
-            ps_dec_ctrl.pitch_l[i] = 0;
+            *ps_dec_ctrl.pitch_l.at_mut(i) = 0;
         }
         for i in 0..(LTP_ORDER * ps_dec.nb_subfr as usize) {
             ps_dec_ctrl.ltp_coef_q14[i] = 0;

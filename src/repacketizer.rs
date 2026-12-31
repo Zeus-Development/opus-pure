@@ -5,6 +5,9 @@
 //! transport). All frames in a repacketizer must share the same TOC config
 //! (mode/bandwidth/frame-size); only the code (0..3) and framing change.
 
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
 use crate::packet::frame_count;
 use crate::{Error, Result};
 
@@ -78,7 +81,7 @@ impl<T: Copy + Default> FrameList<T> {
     /// Append `item`. Every caller pushes at most the frame count
     /// `parse_packet` has already bounded by [`MAX_FRAMES`].
     fn push(&mut self, item: T) {
-        self.items[self.len] = item;
+        *self.items.at_mut(self.len) = item;
         self.len += 1;
     }
 
@@ -91,7 +94,7 @@ impl<T: Copy> std::ops::Deref for FrameList<T> {
     type Target = [T];
 
     fn deref(&self) -> &[T] {
-        &self.items[..self.len]
+        self.items.at(..self.len)
     }
 }
 
@@ -143,7 +146,7 @@ pub(crate) fn parse_packet(
             if len < 1 {
                 return Err(Error::InvalidPacket("invalid packet"));
             }
-            let ch = data[pos];
+            let ch = *data.at(pos);
             pos += 1;
             len -= 1;
             let count = (ch & 0x3f) as usize;
@@ -156,7 +159,7 @@ pub(crate) fn parse_packet(
                     if len <= 0 {
                         return Err(Error::InvalidPacket("invalid packet"));
                     }
-                    let p = data[pos];
+                    let p = *data.at(pos);
                     pos += 1;
                     len -= 1;
                     let tmp = if p == 255 { 254 } else { p as i32 };
@@ -173,7 +176,7 @@ pub(crate) fn parse_packet(
             if !cbr {
                 last_size = len;
                 for _ in 0..count - 1 {
-                    let (bytes, sz) = parse_size(&data[pos..]);
+                    let (bytes, sz) = parse_size(data.at(pos..));
                     if bytes < 0 {
                         return Err(Error::InvalidPacket("invalid packet"));
                     }
@@ -240,7 +243,7 @@ pub(crate) fn parse_packet(
         if off + s as usize > data.len() {
             return Err(Error::InvalidPacket("invalid packet"));
         }
-        frames.push(&data[off..off + s as usize]);
+        frames.push(data.at(off..off + s as usize));
         off += s as usize;
     }
     let packet_offset = off; // for self-delimited multistream advancement

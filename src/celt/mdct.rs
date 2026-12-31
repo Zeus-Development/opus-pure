@@ -1,6 +1,9 @@
 // VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
 // condition below is false, so no SIMD kernel is compiled.
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
 use crate::celt::kiss_fft::{KissCpx, KissFftState, opus_fft_impl};
+use crate::one_site::At;
 use std::f32::consts::PI;
 
 const MAX_N2: usize = 960;
@@ -48,7 +51,7 @@ impl MdctLookup {
             offset += curr_n / 2;
             curr_n >>= 1;
         }
-        (&self.trig[offset..offset + curr_n / 2], curr_n / 4)
+        (self.trig.at(offset..offset + curr_n / 2), curr_n / 4)
     }
 
     #[inline]
@@ -202,7 +205,7 @@ impl MdctLookup {
         #[cfg(all(target_arch = "aarch64", not(feature = "scalar")))]
         mdct_backward_pre_rotation_neon(input, f2, trig, &st.bitrev[..n4], n4, n2, stride);
         #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
-        mdct_backward_pre_rotation_scalar(input, f2, trig, &st.bitrev[..n4], n4, n2, stride);
+        mdct_backward_pre_rotation_scalar(input, f2, trig, st.bitrev.at(..n4), n4, n2, stride);
 
         opus_fft_impl(st, f2);
 
@@ -237,10 +240,10 @@ impl MdctLookup {
 #[cfg(not(all(target_arch = "aarch64", not(feature = "scalar"))))]
 fn mdct_tdac_scalar(output: &mut [f32], window: &[f32], overlap: usize) {
     for i in 0..overlap / 2 {
-        let x1 = output[overlap - 1 - i];
-        let x2 = output[i];
-        let wp1 = window[i];
-        let wp2 = window[overlap - 1 - i];
+        let x1 = *output.at(overlap - 1 - i);
+        let x2 = *output.at(i);
+        let wp1 = *window.at(i);
+        let wp2 = *window.at(overlap - 1 - i);
 
         output[i] = x2 * wp2 - x1 * wp1;
         output[overlap - 1 - i] = x2 * wp1 + x1 * wp2;
@@ -302,16 +305,16 @@ fn mdct_backward_pre_rotation_scalar(
     stride: usize,
 ) {
     for i in 0..n4 {
-        let rev = bitrev[i] as usize;
-        let x1 = input[2 * i * stride];
-        let x2 = input[stride * (n2 - 1 - 2 * i)];
-        let t0 = trig[i];
-        let t1 = trig[n4 + i];
+        let rev = *bitrev.at(i) as usize;
+        let x1 = *input.at(2 * i * stride);
+        let x2 = *input.at(stride * (n2 - 1 - 2 * i));
+        let t0 = *trig.at(i);
+        let t1 = *trig.at(n4 + i);
 
         let yr = x2 * t0 + x1 * t1;
         let yi = x1 * t0 - x2 * t1;
 
-        f2[rev] = KissCpx::new(yi, yr);
+        *f2.at_mut(rev) = KissCpx::new(yi, yr);
     }
 }
 
@@ -324,27 +327,27 @@ fn mdct_backward_post_rotation_scalar(
     overlap2: usize,
 ) {
     for i in 0..((n4 + 1) >> 1) {
-        let im0 = f2[i].r;
+        let im0 = f2.at(i).r;
         let re0 = f2[i].i;
-        let t0_0 = trig[i];
-        let t1_0 = trig[n4 + i];
+        let t0_0 = *trig.at(i);
+        let t1_0 = *trig.at(n4 + i);
 
         let yr0 = re0 * t0_0 + im0 * t1_0;
         let yi0 = re0 * t1_0 - im0 * t0_0;
 
         let j = n4 - 1 - i;
-        let im1 = f2[j].r;
+        let im1 = f2.at(j).r;
         let re1 = f2[j].i;
-        let t0_1 = trig[j];
-        let t1_1 = trig[n4 + j];
+        let t0_1 = *trig.at(j);
+        let t1_1 = *trig.at(n4 + j);
 
         let yr1 = re1 * t0_1 + im1 * t1_1;
         let yi1 = re1 * t1_1 - im1 * t0_1;
 
-        output[overlap2 + 2 * i] = yr0;
-        output[overlap2 + n2 - 1 - 2 * i] = yi0;
-        output[overlap2 + n2 - 2 - 2 * i] = yr1;
-        output[overlap2 + 2 * i + 1] = yi1;
+        *output.at_mut(overlap2 + 2 * i) = yr0;
+        *output.at_mut(overlap2 + n2 - 1 - 2 * i) = yi0;
+        *output.at_mut(overlap2 + n2 - 2 - 2 * i) = yr1;
+        *output.at_mut(overlap2 + 2 * i + 1) = yi1;
     }
 }
 

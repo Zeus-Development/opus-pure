@@ -1,3 +1,7 @@
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
+
 pub const EC_SYM_BITS: u32 = 8;
 pub const EC_CODE_BITS: u32 = 32;
 pub const EC_SYM_MAX: u32 = (1 << EC_SYM_BITS) - 1;
@@ -151,7 +155,7 @@ impl<'a> RangeCoder<'a> {
 
     fn read_byte(&mut self) -> u8 {
         if self.offs < self.storage {
-            let b = self.buf[self.offs as usize];
+            let b = *self.buf.at(self.offs as usize);
             self.offs += 1;
             b
         } else {
@@ -230,7 +234,7 @@ impl<'a> RangeCoder<'a> {
             loop {
                 let byte = if self.end_offs < self.storage {
                     self.end_offs += 1;
-                    self.buf[(self.storage - self.end_offs) as usize]
+                    *self.buf.at((self.storage - self.end_offs) as usize)
                 } else {
                     0
                 };
@@ -359,7 +363,7 @@ impl<'a> RangeCoder<'a> {
                 let carry = c >> EC_SYM_BITS;
                 if self.rem >= 0 {
                     if self.offs + self.end_offs < self.storage {
-                        self.buf.to_mut()[self.offs as usize] = (self.rem + carry) as u8;
+                        *self.buf.to_mut().at_mut(self.offs as usize) = (self.rem + carry) as u8;
                         self.offs += 1;
                     } else {
                         self.error = 1;
@@ -370,7 +374,7 @@ impl<'a> RangeCoder<'a> {
                     let ext = self.ext as usize;
                     for _j in 0..ext {
                         if self.offs + self.end_offs < self.storage {
-                            self.buf.to_mut()[self.offs as usize] = sym as u8;
+                            *self.buf.to_mut().at_mut(self.offs as usize) = sym as u8;
                             self.offs += 1;
                         } else {
                             self.error = 1;
@@ -444,7 +448,7 @@ impl<'a> RangeCoder<'a> {
 
         loop {
             t = s;
-            s = r.wrapping_mul(icdf[ret] as u32);
+            s = r.wrapping_mul(*icdf.at(ret) as u32);
             ret += 1;
             if d >= s {
                 break;
@@ -556,7 +560,7 @@ impl<'a> RangeCoder<'a> {
         if self.offs + self.end_offs < self.storage {
             self.end_offs += 1;
             let idx = (self.storage - self.end_offs) as usize;
-            self.buf.to_mut()[idx] = value;
+            *self.buf.to_mut().at_mut(idx) = value;
         } else {
             self.error = 1;
         }

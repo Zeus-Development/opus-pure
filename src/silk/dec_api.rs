@@ -1,3 +1,6 @@
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
 use crate::range_coder::RangeCoder;
 use crate::silk::decode_frame::{
     FLAG_DECODE_LBRR, FLAG_DECODE_NORMAL, FLAG_PACKET_LOST, silk_decode_frame,
@@ -104,19 +107,19 @@ impl SilkDecoder {
             for n in 0..self.n_channels_internal as usize {
                 match payload_size_ms {
                     0 | 10 => {
-                        self.channel_state[n].n_frames_per_packet = 1;
+                        self.channel_state.at_mut(n).n_frames_per_packet = 1;
                         self.channel_state[n].nb_subfr = 2;
                     }
                     20 => {
-                        self.channel_state[n].n_frames_per_packet = 1;
+                        self.channel_state.at_mut(n).n_frames_per_packet = 1;
                         self.channel_state[n].nb_subfr = MAX_NB_SUBFR as i32;
                     }
                     40 => {
-                        self.channel_state[n].n_frames_per_packet = 2;
+                        self.channel_state.at_mut(n).n_frames_per_packet = 2;
                         self.channel_state[n].nb_subfr = MAX_NB_SUBFR as i32;
                     }
                     60 => {
-                        self.channel_state[n].n_frames_per_packet = 3;
+                        self.channel_state.at_mut(n).n_frames_per_packet = 3;
                         self.channel_state[n].nb_subfr = MAX_NB_SUBFR as i32;
                     }
                     _ => return -1,
@@ -140,14 +143,14 @@ impl SilkDecoder {
             for n in 0..n_channels {
                 for i in 0..n_frames_per_packet as usize {
                     let vad = range_dec.decode_bit_logp(1);
-                    self.channel_state[n].vad_flags[i] = if vad { 1 } else { 0 };
+                    *self.channel_state.at_mut(n).vad_flags.at_mut(i) = if vad { 1 } else { 0 };
                 }
                 let lbrr = range_dec.decode_bit_logp(1);
                 self.channel_state[n].lbrr_flag = if lbrr { 1 } else { 0 };
             }
 
             for n in 0..n_channels {
-                self.channel_state[n].lbrr_flags.fill(0);
+                self.channel_state.at_mut(n).lbrr_flags.fill(0);
                 if self.channel_state[n].lbrr_flag != 0 {
                     if n_frames_per_packet == 1 {
                         self.channel_state[n].lbrr_flags[0] = 1;
@@ -159,7 +162,8 @@ impl SilkDecoder {
                         };
                         let lbrr_symbol = range_dec.decode_icdf(lbrr_icdf, 8) + 1;
                         for i in 0..n_frames_per_packet as usize {
-                            self.channel_state[n].lbrr_flags[i] = (lbrr_symbol >> i) & 1;
+                            *self.channel_state.at_mut(n).lbrr_flags.at_mut(i) =
+                                (lbrr_symbol >> i) & 1;
                         }
                     }
                 }
@@ -169,7 +173,7 @@ impl SilkDecoder {
             if lost_flag == FLAG_DECODE_NORMAL {
                 for i in 0..n_frames_per_packet as usize {
                     for n in 0..n_channels {
-                        if self.channel_state[n].lbrr_flags[i] != 0 {
+                        if *self.channel_state.at(n).lbrr_flags.at(i) != 0 {
                             if n_channels == 2 && n == 0 {
                                 let _ = silk_stereo_decode_pred(range_dec);
                                 if self.channel_state[1].lbrr_flags[i] == 0 {
@@ -219,7 +223,7 @@ impl SilkDecoder {
                 // content of its own: VAD says so on a normal frame, the side's
                 // own LBRR flag on a redundant one.
                 let side_silent = if lost_flag == FLAG_DECODE_NORMAL {
-                    self.channel_state[1].vad_flags[frame_index] == 0
+                    *self.channel_state.at(1).vad_flags.at(frame_index) == 0
                 } else {
                     self.channel_state[1].lbrr_flags[frame_index] == 0
                 };
@@ -341,7 +345,7 @@ impl SilkDecoder {
             let n = n_samples_out as usize;
             let mut mid_buf = [0i16; MAX_FRAME_LENGTH + 2];
             let mut side_buf = [0i16; MAX_FRAME_LENGTH + 2];
-            mid_buf[2..2 + n].copy_from_slice(&output[..n]);
+            mid_buf.at_mut(2..2 + n).copy_from_slice(output.at(..n));
             if side_decoded {
                 side_buf[2..2 + n].copy_from_slice(&side_samples[..n]);
             }
@@ -364,8 +368,8 @@ impl SilkDecoder {
             // Without this the first stereo frame after a mono run reconstructs
             // from stale history (~1/4-magnitude glitch at the switch).
             let n = n_samples_out as usize;
-            self.s_stereo_mid[0] = output[n - 2];
-            self.s_stereo_mid[1] = output[n - 1];
+            self.s_stereo_mid[0] = *output.at(n - 2);
+            self.s_stereo_mid[1] = *output.at(n - 1);
         }
 
         // libopus increments channel_state[1].nFramesDecoded on EVERY internal
@@ -387,7 +391,11 @@ impl SilkDecoder {
         // frame *after* a loss disagreed with the reference while the concealed
         // frame itself matched it bit for bit.
         if lost_flag == FLAG_PACKET_LOST {
-            for ch in self.channel_state[..self.n_channels_internal as usize].iter_mut() {
+            for ch in self
+                .channel_state
+                .at_mut(..self.n_channels_internal as usize)
+                .iter_mut()
+            {
                 ch.last_gain_index = 10;
             }
         } else {

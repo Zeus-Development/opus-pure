@@ -1,6 +1,9 @@
 // VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
 // condition below is false, so no SIMD kernel is compiled.
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
 use crate::celt::pitch::pitch_xcorr;
+use crate::one_site::At;
 
 pub fn lpc(lpc: &mut [f32], ac: &[f32], p: usize) {
     let mut error = ac[0];
@@ -14,15 +17,15 @@ pub fn lpc(lpc: &mut [f32], ac: &[f32], p: usize) {
     for i in 0..p {
         let mut rr = 0.0f32;
         for j in 0..i {
-            rr += lpc[j] * ac[i - j];
+            rr += *lpc.at(j) * *ac.at(i - j);
         }
-        rr += ac[i + 1];
+        rr += *ac.at(i + 1);
         let r = -rr / error;
 
-        lpc[i] = r;
+        *lpc.at_mut(i) = r;
         for j in 0..i.div_ceil(2) {
-            let tmp1 = lpc[j];
-            let tmp2 = lpc[i - 1 - j];
+            let tmp1 = *lpc.at(j);
+            let tmp2 = *lpc.at(i - 1 - j);
             lpc[j] = tmp1 + r * tmp2;
             lpc[i - 1 - j] = tmp2 + r * tmp1;
         }
@@ -51,8 +54,8 @@ pub fn autocorr(
         xx_vec = {
             let mut v = x[0..n].to_vec();
             for i in 0..overlap {
-                v[i] *= win[i];
-                v[n - 1 - i] *= win[i];
+                *v.at_mut(i) *= *win.at(i);
+                *v.at_mut(n - 1 - i) *= win[i];
             }
             v
         };
@@ -85,7 +88,7 @@ pub fn celt_fir(x: &[f32], num: &[f32], y: &mut [f32], n: usize, ord: usize) {
             let mut sum = x[i];
             for j in 0..ord {
                 if i > j {
-                    sum += num[j] * x[i - j - 1];
+                    sum += num[j] * *x.at(i - j - 1);
                 }
             }
             y[i] = sum;

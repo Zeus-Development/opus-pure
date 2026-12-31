@@ -1,3 +1,6 @@
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
 use crate::range_coder::RangeCoder;
 use crate::silk::define::*;
 use crate::silk::tables::*;
@@ -5,7 +8,7 @@ use crate::silk::tables::*;
 #[inline]
 fn decode_split(ps_range_dec: &mut RangeCoder, p: i32, shell_table: &[u8]) -> (i16, i16) {
     if p > 0 {
-        let idx = SILK_SHELL_CODE_TABLE_OFFSETS[p as usize] as usize;
+        let idx = *SILK_SHELL_CODE_TABLE_OFFSETS.at(p as usize) as usize;
         let child1 = ps_range_dec.decode_icdf(&shell_table[idx..], 8) as i16;
         let child2 = (p - child1 as i32) as i16;
         (child1, child2)
@@ -94,10 +97,10 @@ fn silk_decode_signs(
     let i_base = 7 * (quant_offset_type + (signal_type << 1));
 
     for i in 0..n_blocks as usize {
-        let p = sum_pulses[i];
+        let p = *sum_pulses.at(i);
         if p > 0 {
             let idx = (p & 0x1F).min(6) as usize;
-            let icdf_0 = SILK_SIGN_ICDF[i_base as usize + idx];
+            let icdf_0 = *SILK_SIGN_ICDF.at(i_base as usize + idx);
 
             let icdf = [icdf_0, 0u8];
 
@@ -125,7 +128,7 @@ pub fn silk_decode_pulses(
     let mut n_lshifts: [i32; MAX_NB_SHELL_BLOCKS] = [0; MAX_NB_SHELL_BLOCKS];
 
     let rate_level_index =
-        ps_range_dec.decode_icdf(&SILK_RATE_LEVELS_ICDF[(signal_type >> 1) as usize], 8) as usize;
+        ps_range_dec.decode_icdf(SILK_RATE_LEVELS_ICDF.at((signal_type >> 1) as usize), 8) as usize;
 
     let mut iter = (frame_length as usize) >> LOG2_SHELL_CODEC_FRAME_LENGTH;
     if iter * SHELL_CODEC_FRAME_LENGTH < frame_length as usize {
@@ -134,7 +137,7 @@ pub fn silk_decode_pulses(
 
     let cdf_ptr = &SILK_PULSES_PER_BLOCK_ICDF[rate_level_index];
     for i in 0..iter {
-        n_lshifts[i] = 0;
+        *n_lshifts.at_mut(i) = 0;
         sum_pulses[i] = ps_range_dec.decode_icdf(cdf_ptr, 8);
 
         while sum_pulses[i] == (SILK_MAX_PULSES as i32 + 1) {
@@ -152,17 +155,17 @@ pub fn silk_decode_pulses(
 
     for i in 0..iter {
         let start = i * SHELL_CODEC_FRAME_LENGTH;
-        if sum_pulses[i] > 0 {
+        if *sum_pulses.at(i) > 0 {
             silk_shell_decoder(&mut pulses[start..], ps_range_dec, sum_pulses[i]);
         } else {
             for j in 0..SHELL_CODEC_FRAME_LENGTH {
-                pulses[start + j] = 0;
+                *pulses.at_mut(start + j) = 0;
             }
         }
     }
 
     for i in 0..iter {
-        if n_lshifts[i] > 0 {
+        if *n_lshifts.at(i) > 0 {
             let n_ls = n_lshifts[i];
             let start = i * SHELL_CODEC_FRAME_LENGTH;
             for k in 0..SHELL_CODEC_FRAME_LENGTH {

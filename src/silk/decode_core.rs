@@ -1,3 +1,6 @@
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
 use crate::silk::decoder_structs::{SilkDecoderControl, SilkDecoderState};
 use crate::silk::define::*;
 use crate::silk::macros::*;
@@ -77,13 +80,14 @@ pub fn silk_decode_core(
         0
     };
 
-    let offset_q10 = SILK_QUANTIZATION_OFFSETS_Q10[(ps_dec.indices.signal_type >> 1) as usize]
-        [ps_dec.indices.quant_offset_type as usize] as i32;
+    let offset_q10 = *SILK_QUANTIZATION_OFFSETS_Q10
+        .at((ps_dec.indices.signal_type >> 1) as usize)
+        .at(ps_dec.indices.quant_offset_type as usize) as i32;
 
     let mut rand_seed = ps_dec.indices.seed as i32;
     for i in 0..ps_dec.frame_length as usize {
         rand_seed = silk_rand(rand_seed);
-        ps_dec.exc_q14[i] = (pulses[i] as i32) << 14;
+        ps_dec.exc_q14[i] = (*pulses.at(i) as i32) << 14;
         if ps_dec.exc_q14[i] > 0 {
             ps_dec.exc_q14[i] -= QUANT_LEVEL_ADJUST_Q10 << 4;
         } else if ps_dec.exc_q14[i] < 0 {
@@ -112,9 +116,9 @@ pub fn silk_decode_core(
     debug_assert!(s_ltp_q15_len <= MAX_S_LTP_Q15);
     debug_assert!(s_ltp_len <= MAX_S_LTP);
     let mut s_ltp_q15_buf = [0i32; MAX_S_LTP_Q15];
-    let s_ltp_q15 = &mut s_ltp_q15_buf[..s_ltp_q15_len];
+    let s_ltp_q15 = s_ltp_q15_buf.at_mut(..s_ltp_q15_len);
     let mut s_ltp_buf = [0i16; MAX_S_LTP];
-    let s_ltp = &mut s_ltp_buf[..s_ltp_len];
+    let s_ltp = s_ltp_buf.at_mut(..s_ltp_len);
 
     for k in 0..ps_dec.nb_subfr as usize {
         // "Avoid abrupt transition from voiced PLC to unvoiced normal decoding"
@@ -137,7 +141,7 @@ pub fn silk_decode_core(
             ps_dec_ctrl.pitch_l[k] = ps_dec.lag_prev;
         }
 
-        let a_q12 = &ps_dec_ctrl.pred_coef_q12[k >> 1];
+        let a_q12 = ps_dec_ctrl.pred_coef_q12.at(k >> 1);
         let b_q14 = &ps_dec_ctrl.ltp_coef_q14[k * LTP_ORDER..];
         let signal_type = ps_dec.indices.signal_type;
 
@@ -174,15 +178,17 @@ pub fn silk_decode_core(
                 if k == 2 {
                     let copy_start = ps_dec.ltp_mem_length as usize;
                     let copy_len = 2 * ps_dec.subfr_length as usize;
-                    ps_dec.out_buf[copy_start..copy_start + copy_len]
-                        .copy_from_slice(&xq[0..copy_len]);
+                    ps_dec
+                        .out_buf
+                        .at_mut(copy_start..copy_start + copy_len)
+                        .copy_from_slice(xq.at(0..copy_len));
                 }
 
                 let filter_input_offset = start_idx as usize + k * ps_dec.subfr_length as usize;
                 let filter_len = (ps_dec.ltp_mem_length - start_idx) as usize;
                 silk_lpc_analysis_filter(
-                    &mut s_ltp[start_idx as usize..],
-                    &ps_dec.out_buf[filter_input_offset..],
+                    s_ltp.at_mut(start_idx as usize..),
+                    ps_dec.out_buf.at(filter_input_offset..),
                     a_q12,
                     filter_len,
                     ps_dec.lpc_order as usize,
@@ -194,15 +200,15 @@ pub fn silk_decode_core(
                         silk_lshift(silk_smulwb(inv_gain_q31, ps_dec_ctrl.ltp_scale_q14), 2);
                 }
                 for i in 0..(lag + LTP_ORDER as i32 / 2) as usize {
-                    s_ltp_q15[s_ltp_buf_idx as usize - i - 1] = silk_smulwb(
+                    *s_ltp_q15.at_mut(s_ltp_buf_idx as usize - i - 1) = silk_smulwb(
                         inv_gain_q31,
-                        s_ltp[ps_dec.ltp_mem_length as usize - i - 1] as i32,
+                        *s_ltp.at(ps_dec.ltp_mem_length as usize - i - 1) as i32,
                     );
                 }
             } else if gain_adj_q16 != (1 << 16) {
                 for i in 0..(lag + LTP_ORDER as i32 / 2) as usize {
                     s_ltp_q15[s_ltp_buf_idx as usize - i - 1] =
-                        silk_smulww(gain_adj_q16, s_ltp_q15[s_ltp_buf_idx as usize - i - 1]);
+                        silk_smulww(gain_adj_q16, *s_ltp_q15.at(s_ltp_buf_idx as usize - i - 1));
                 }
             }
         }
@@ -216,20 +222,25 @@ pub fn silk_decode_core(
                 for j in 0..LTP_ORDER {
                     ltp_pred_q13 = silk_smlawb(
                         ltp_pred_q13,
-                        s_ltp_q15[pred_lag_ptr_start + i - j],
-                        b_q14[j] as i32,
+                        *s_ltp_q15.at(pred_lag_ptr_start + i - j),
+                        *b_q14.at(j) as i32,
                     );
                 }
 
-                res_q14[i] = silk_add_lshift32(ps_dec.exc_q14[pexc_q14_idx + i], ltp_pred_q13, 1);
+                *res_q14.at_mut(i) =
+                    silk_add_lshift32(*ps_dec.exc_q14.at(pexc_q14_idx + i), ltp_pred_q13, 1);
 
-                s_ltp_q15[s_ltp_buf_idx as usize] = res_q14[i] << 1;
+                *s_ltp_q15.at_mut(s_ltp_buf_idx as usize) = res_q14[i] << 1;
                 s_ltp_buf_idx += 1;
             }
         } else {
-            res_q14[..(ps_dec.subfr_length as usize)].copy_from_slice(
-                &ps_dec.exc_q14[pexc_q14_idx..(ps_dec.subfr_length as usize + pexc_q14_idx)],
-            );
+            res_q14
+                .at_mut(..(ps_dec.subfr_length as usize))
+                .copy_from_slice(
+                    ps_dec
+                        .exc_q14
+                        .at(pexc_q14_idx..(ps_dec.subfr_length as usize + pexc_q14_idx)),
+                );
         }
 
         let subfr_length = ps_dec.subfr_length as usize;
@@ -239,23 +250,23 @@ pub fn silk_decode_core(
         if ps_dec.lpc_order == 16 {
             lpc_synthesis::<16>(
                 &mut s_lpc_q14,
-                &res_q14[..subfr_length],
+                res_q14.at(..subfr_length),
                 a_q12,
-                &mut xq[pxq_idx..pxq_idx + subfr_length],
+                xq.at_mut(pxq_idx..pxq_idx + subfr_length),
                 gain_q10,
             );
         } else {
             lpc_synthesis::<10>(
                 &mut s_lpc_q14,
-                &res_q14[..subfr_length],
+                res_q14.at(..subfr_length),
                 a_q12,
-                &mut xq[pxq_idx..pxq_idx + subfr_length],
+                xq.at_mut(pxq_idx..pxq_idx + subfr_length),
                 gain_q10,
             );
         }
 
         for i in 0..MAX_LPC_ORDER {
-            s_lpc_q14[i] = s_lpc_q14[ps_dec.subfr_length as usize + i];
+            s_lpc_q14[i] = *s_lpc_q14.at(ps_dec.subfr_length as usize + i);
         }
         pexc_q14_idx += ps_dec.subfr_length as usize;
         pxq_idx += ps_dec.subfr_length as usize;

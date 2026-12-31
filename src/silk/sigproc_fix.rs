@@ -1,7 +1,10 @@
 // VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
 // condition below is false, so no SIMD kernel is compiled.
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
 #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 use crate::cpu_features::FeatureCache;
+use crate::one_site::At;
 use crate::silk::define::*;
 use crate::silk::macros::*;
 
@@ -357,13 +360,13 @@ pub fn silk_sum_sqr_shift(energy: &mut i32, shift: &mut i32, x: &[i16], len: usi
     nrg = len as i32;
     i = 0;
     while i < len - 1 {
-        nrg_tmp = silk_smulbb(x[i] as i32, x[i] as i32) as u32;
-        nrg_tmp = nrg_tmp.wrapping_add(silk_smulbb(x[i + 1] as i32, x[i + 1] as i32) as u32);
+        nrg_tmp = silk_smulbb(*x.at(i) as i32, x[i] as i32) as u32;
+        nrg_tmp = nrg_tmp.wrapping_add(silk_smulbb(*x.at(i + 1) as i32, x[i + 1] as i32) as u32);
         nrg = nrg.wrapping_add((nrg_tmp >> shft) as i32);
         i += 2;
     }
     if i < len {
-        nrg_tmp = silk_smulbb(x[i] as i32, x[i] as i32) as u32;
+        nrg_tmp = silk_smulbb(*x.at(i) as i32, x[i] as i32) as u32;
         nrg = nrg.wrapping_add((nrg_tmp >> shft) as i32);
     }
 
@@ -395,13 +398,14 @@ pub fn silk_sum_sqr_shift(energy: &mut i32, shift: &mut i32, x: &[i16], len: usi
         nrg = 0;
         i = 0;
         while i < len - 1 {
-            nrg_tmp = silk_smulbb(x[i] as i32, x[i] as i32) as u32;
-            nrg_tmp = nrg_tmp.wrapping_add(silk_smulbb(x[i + 1] as i32, x[i + 1] as i32) as u32);
+            nrg_tmp = silk_smulbb(*x.at(i) as i32, x[i] as i32) as u32;
+            nrg_tmp =
+                nrg_tmp.wrapping_add(silk_smulbb(*x.at(i + 1) as i32, x[i + 1] as i32) as u32);
             nrg = nrg.wrapping_add((nrg_tmp >> shft) as i32);
             i += 2;
         }
         if i < len {
-            nrg_tmp = silk_smulbb(x[i] as i32, x[i] as i32) as u32;
+            nrg_tmp = silk_smulbb(*x.at(i) as i32, x[i] as i32) as u32;
             nrg = nrg.wrapping_add((nrg_tmp >> shft) as i32);
         }
     }
@@ -997,11 +1001,11 @@ pub fn silk_k2a(a_q24: &mut [i32], rc_q15: &[i16], order: usize) {
 pub fn silk_bwexpander(ar: &mut [i16], d: usize, mut chirp_q16: i32) {
     let chirp_minus_one_q16 = chirp_q16 - 65536;
 
-    for ar_val in ar[..d - 1].iter_mut() {
+    for ar_val in ar.at_mut(..d - 1).iter_mut() {
         *ar_val = silk_rshift_round((*ar_val as i32).wrapping_mul(chirp_q16), 16) as i16;
         chirp_q16 += silk_rshift_round(chirp_q16.wrapping_mul(chirp_minus_one_q16), 16);
     }
-    ar[d - 1] = silk_rshift_round((ar[d - 1] as i32).wrapping_mul(chirp_q16), 16) as i16;
+    ar[d - 1] = silk_rshift_round((*ar.at(d - 1) as i32).wrapping_mul(chirp_q16), 16) as i16;
 }
 
 pub fn silk_lpc_analysis_filter(
@@ -1050,16 +1054,16 @@ fn silk_lpc_analysis_filter_scalar(
     len: usize,
     d: usize,
 ) {
-    for out_val in out[..d].iter_mut() {
+    for out_val in out.at_mut(..d).iter_mut() {
         *out_val = 0;
     }
 
     // The filter reads `input[ix - d ..= ix]` and writes `out[ix]`. Trimming
     // both to `len` and the taps to `d` up front states every bound once, so
     // the loop below indexes slices whose lengths the compiler already knows.
-    let input = &input[..len];
-    let out = &mut out[..len];
-    let b = &b[..d];
+    let input = input.at(..len);
+    let out = out.at_mut(..len);
+    let b = b.at(..d);
 
     for ix in d..len {
         // `hist[d - 1 - j]` is `input[ix - j - 1]`, so pairing the taps with

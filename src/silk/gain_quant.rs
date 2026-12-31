@@ -1,3 +1,6 @@
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
 use crate::silk::define::*;
 use crate::silk::macros::*;
 use crate::silk::tables::*;
@@ -82,7 +85,7 @@ pub fn silk_gains_dequant(
         if k == 0 && conditional == 0 {
             *prev_ind = std::cmp::max(ind[k] as i32, (*prev_ind as i32) - 16) as i8;
         } else {
-            ind_tmp = (ind[k] as i32) + MIN_DELTA_GAIN_QUANT;
+            ind_tmp = (*ind.at(k) as i32) + MIN_DELTA_GAIN_QUANT;
 
             double_step_size_threshold =
                 2 * MAX_DELTA_GAIN_QUANT - N_LEVELS_QGAIN + (*prev_ind as i32);

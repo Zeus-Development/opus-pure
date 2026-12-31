@@ -4,6 +4,9 @@
 //! it refreshes the concealment state (silk_PLC_update); silk_PLC_glue_frames
 //! energy-matches the first good frame after a loss.
 
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
 use crate::silk::decoder_structs::{SilkDecoderControl, SilkDecoderState};
 use crate::silk::define::{LTP_ORDER, MAX_LPC_ORDER, MAX_NB_SUBFR, TYPE_VOICED};
 use crate::silk::lpc_analysis::silk_lpc_inverse_pred_gain;
@@ -61,19 +64,21 @@ fn silk_plc_update(ps_dec: &mut SilkDecoderState, ps_dec_ctrl: &SilkDecoderContr
     if ps_dec.indices.signal_type as i32 == TYPE_VOICED {
         // The last subframe containing a pitch pulse is the last we consider.
         let mut j = 0usize;
-        while (j as i32) * subfr_length < ps_dec_ctrl.pitch_l[nb_subfr - 1] {
+        while (j as i32) * subfr_length < *ps_dec_ctrl.pitch_l.at(nb_subfr - 1) {
             if j == nb_subfr {
                 break;
             }
             let mut tmp = 0i32;
             for i in 0..LTP_ORDER {
-                tmp += ps_dec_ctrl.ltp_coef_q14[(nb_subfr - 1 - j) * LTP_ORDER + i] as i32;
+                tmp += *ps_dec_ctrl
+                    .ltp_coef_q14
+                    .at((nb_subfr - 1 - j) * LTP_ORDER + i) as i32;
             }
             if tmp > ltp_gain_q14 {
                 ltp_gain_q14 = tmp;
                 let base = (nb_subfr - 1 - j) * LTP_ORDER;
                 plc_ltp.copy_from_slice(&ps_dec_ctrl.ltp_coef_q14[base..base + LTP_ORDER]);
-                plc_pitch_l_q8 = ps_dec_ctrl.pitch_l[nb_subfr - 1 - j] << 8;
+                plc_pitch_l_q8 = *ps_dec_ctrl.pitch_l.at(nb_subfr - 1 - j) << 8;
             }
             j += 1;
         }
@@ -105,8 +110,8 @@ fn silk_plc_update(ps_dec: &mut SilkDecoderState, ps_dec_ctrl: &SilkDecoderContr
     ps_dec.s_plc.prev_lpc_q12[..ps_dec.lpc_order as usize]
         .copy_from_slice(&ps_dec_ctrl.pred_coef_q12[1][..ps_dec.lpc_order as usize]);
     ps_dec.s_plc.prev_ltp_scale_q14 = ps_dec_ctrl.ltp_scale_q14 as i16;
-    ps_dec.s_plc.prev_gain_q16[0] = ps_dec_ctrl.gains_q16[nb_subfr - 2];
-    ps_dec.s_plc.prev_gain_q16[1] = ps_dec_ctrl.gains_q16[nb_subfr - 1];
+    ps_dec.s_plc.prev_gain_q16[0] = *ps_dec_ctrl.gains_q16.at(nb_subfr - 2);
+    ps_dec.s_plc.prev_gain_q16[1] = *ps_dec_ctrl.gains_q16.at(nb_subfr - 1);
     ps_dec.s_plc.subfr_length = ps_dec.subfr_length;
     ps_dec.s_plc.nb_subfr = ps_dec.nb_subfr;
 }
@@ -120,9 +125,9 @@ fn silk_plc_energy(
     let mut exc_buf = vec![0i16; 2 * subfr_length];
     for k in 0..2 {
         for i in 0..subfr_length {
-            exc_buf[k * subfr_length + i] = silk_sat16(silk_rshift(
+            *exc_buf.at_mut(k * subfr_length + i) = silk_sat16(silk_rshift(
                 silk_smulww(
-                    exc_q14[i + (k + nb_subfr - 2) * subfr_length],
+                    *exc_q14.at(i + (k + nb_subfr - 2) * subfr_length),
                     prev_gain_q10[k],
                 ),
                 8,
@@ -182,7 +187,7 @@ fn silk_plc_conceal(
 
     // BWE on the previous LPC, then preload to a stack array.
     silk_bwexpander(
-        &mut ps_dec.s_plc.prev_lpc_q12[..lpc_order],
+        ps_dec.s_plc.prev_lpc_q12.at_mut(..lpc_order),
         lpc_order,
         BWE_COEF_Q16,
     );
@@ -223,8 +228,8 @@ fn silk_plc_conceal(
     debug_assert!(idx > 0);
     let idx = idx as usize;
     silk_lpc_analysis_filter(
-        &mut s_ltp[idx..],
-        &ps_dec.out_buf[idx..],
+        s_ltp.at_mut(idx..),
+        ps_dec.out_buf.at(idx..),
         &a_q12[..lpc_order],
         ltp_mem_length - idx,
         lpc_order,
@@ -233,7 +238,7 @@ fn silk_plc_conceal(
     let mut inv_gain_q30 = silk_inverse32_varq(ps_dec.s_plc.prev_gain_q16[1], 46);
     inv_gain_q30 = inv_gain_q30.min(i32::MAX >> 1);
     for i in (idx + lpc_order)..ltp_mem_length {
-        s_ltp_q14[i] = silk_smulwb(inv_gain_q30, s_ltp[i] as i32);
+        *s_ltp_q14.at_mut(i) = silk_smulwb(inv_gain_q30, s_ltp[i] as i32);
     }
 
     // LTP synthesis filtering.
@@ -248,19 +253,19 @@ fn silk_plc_conceal(
         for _ in 0..subfr_length {
             let p = pred_lag as usize;
             let mut ltp_pred_q12 = 2i32;
-            ltp_pred_q12 = silk_smlawb(ltp_pred_q12, s_ltp_q14[p], b_q14[0] as i32);
-            ltp_pred_q12 = silk_smlawb(ltp_pred_q12, s_ltp_q14[p - 1], b_q14[1] as i32);
-            ltp_pred_q12 = silk_smlawb(ltp_pred_q12, s_ltp_q14[p - 2], b_q14[2] as i32);
-            ltp_pred_q12 = silk_smlawb(ltp_pred_q12, s_ltp_q14[p - 3], b_q14[3] as i32);
-            ltp_pred_q12 = silk_smlawb(ltp_pred_q12, s_ltp_q14[p - 4], b_q14[4] as i32);
+            ltp_pred_q12 = silk_smlawb(ltp_pred_q12, *s_ltp_q14.at(p), b_q14[0] as i32);
+            ltp_pred_q12 = silk_smlawb(ltp_pred_q12, *s_ltp_q14.at(p - 1), b_q14[1] as i32);
+            ltp_pred_q12 = silk_smlawb(ltp_pred_q12, *s_ltp_q14.at(p - 2), b_q14[2] as i32);
+            ltp_pred_q12 = silk_smlawb(ltp_pred_q12, *s_ltp_q14.at(p - 3), b_q14[3] as i32);
+            ltp_pred_q12 = silk_smlawb(ltp_pred_q12, *s_ltp_q14.at(p - 4), b_q14[4] as i32);
             pred_lag += 1;
 
             rand_seed = silk_rand(rand_seed);
             let ridx = (silk_rshift(rand_seed, 25) & RAND_BUF_MASK) as usize;
-            s_ltp_q14[s_ltp_buf_idx] = silk_lshift(
+            *s_ltp_q14.at_mut(s_ltp_buf_idx) = silk_lshift(
                 silk_smlawb(
                     ltp_pred_q12,
-                    ps_dec.exc_q14[rand_base + ridx],
+                    *ps_dec.exc_q14.at(rand_base + ridx),
                     rand_scale_q14 as i32,
                 ),
                 2,
@@ -283,16 +288,18 @@ fn silk_plc_conceal(
 
     // LPC synthesis filtering (sLPC region overlaps sLTP_Q14 at ltp_mem_length-MAX_LPC_ORDER).
     let base = ltp_mem_length - MAX_LPC_ORDER;
-    s_ltp_q14[base..base + MAX_LPC_ORDER].copy_from_slice(&ps_dec.s_lpc_q14_buf[..MAX_LPC_ORDER]);
+    s_ltp_q14
+        .at_mut(base..base + MAX_LPC_ORDER)
+        .copy_from_slice(&ps_dec.s_lpc_q14_buf[..MAX_LPC_ORDER]);
     debug_assert!(lpc_order >= 10);
     for i in 0..frame_length {
         let o = base + MAX_LPC_ORDER + i;
         let mut lpc_pred_q10 = silk_rshift(lpc_order as i32, 1);
         for (j, &a) in a_q12.iter().enumerate().take(lpc_order) {
-            lpc_pred_q10 = silk_smlawb(lpc_pred_q10, s_ltp_q14[o - 1 - j], a as i32);
+            lpc_pred_q10 = silk_smlawb(lpc_pred_q10, *s_ltp_q14.at(o - 1 - j), a as i32);
         }
-        s_ltp_q14[o] = silk_add_sat32(s_ltp_q14[o], silk_lshift_sat32(lpc_pred_q10, 4));
-        frame[i] = silk_sat16(silk_sat16(silk_rshift_round(
+        s_ltp_q14[o] = silk_add_sat32(*s_ltp_q14.at(o), silk_lshift_sat32(lpc_pred_q10, 4));
+        *frame.at_mut(i) = silk_sat16(silk_sat16(silk_rshift_round(
             silk_smulww(s_ltp_q14[o], prev_gain_q10[1]),
             8,
         ))) as i16;

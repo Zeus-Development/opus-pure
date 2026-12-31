@@ -174,6 +174,7 @@ mod encoder;
 mod error;
 pub mod multistream;
 pub mod ogg;
+mod one_site; // VIPER-PATCH(one-panic-location)
 pub mod packet;
 pub mod parallel;
 pub mod repacketizer;

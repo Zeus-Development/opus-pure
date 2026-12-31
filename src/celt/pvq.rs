@@ -1,7 +1,10 @@
 // VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
 // condition below is false, so no SIMD kernel is compiled.
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
 #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 use super::have_avx2_fma;
+use crate::one_site::{At, Clamped};
 use crate::range_coder::RangeCoder;
 
 pub const CELT_PVQ_U_DATA: [u32; 1272] = [
@@ -135,14 +138,14 @@ fn compute_u(n: u32, k: u32) -> u32 {
     u[0] = 0;
     u[1] = 1;
     for ki in 2..=(k + 1) as usize {
-        u[ki] = (ki as u32 * 2).wrapping_sub(1);
+        *u.at_mut(ki) = (ki as u32 * 2).wrapping_sub(1);
     }
     let mut curr_n = n;
     while curr_n > 2 {
         unext(&mut u[1..], (k + 1) as usize, 1);
         curr_n -= 1;
     }
-    u[k as usize]
+    *u.at(k as usize)
 }
 
 #[inline(always)]
@@ -153,7 +156,7 @@ pub fn celt_pvq_v(n: u32, k: u32) -> u32 {
 fn unext(u: &mut [u32], len: usize, mut u0: u32) {
     let mut j = 1;
     while j < len {
-        let u1 = u[j].wrapping_add(u[j - 1]).wrapping_add(u0);
+        let u1 = u.at(j).wrapping_add(u[j - 1]).wrapping_add(u0);
         u[j - 1] = u0;
         u0 = u1;
         j += 1;
@@ -169,12 +172,12 @@ pub fn icwrs(n: u32, _k: u32, y: &[i32]) -> u32 {
     debug_assert!(n >= 2, "icwrs: n must be >= 2");
     let mut j = (n - 1) as usize;
 
-    let mut i: u32 = if y[j] < 0 { 1 } else { 0 };
+    let mut i: u32 = if *y.at(j) < 0 { 1 } else { 0 };
     let mut k = y[j].unsigned_abs();
 
     while j > 0 {
         j -= 1;
-        let yj = y[j];
+        let yj = *y.at(j);
         let m = n - j as u32;
         i = i.wrapping_add(celt_pvq_u_lookup(m, k));
         k += yj.unsigned_abs();
@@ -231,13 +234,13 @@ pub fn cwrsi(n: u32, k: u32, mut i: u32, y: &mut [i32]) {
             }
             i -= p;
             let val = k0 - curr_k;
-            y[j] = (val + s) ^ s;
+            *y.at_mut(j) = (val + s) ^ s;
         } else {
             let p_k = celt_pvq_u_lookup(curr_k as u32, curr_n);
             let p_kp1 = celt_pvq_u_lookup((curr_k + 1) as u32, curr_n);
             if p_k <= i && i < p_kp1 {
                 i -= p_k;
-                y[j] = 0;
+                *y.at_mut(j) = 0;
                 j += 1;
                 curr_n -= 1;
                 continue;
@@ -260,7 +263,7 @@ pub fn cwrsi(n: u32, k: u32, mut i: u32, y: &mut [i32]) {
             }
             i -= p;
             let val = k0 - curr_k;
-            y[j] = (val + s) ^ s;
+            *y.at_mut(j) = (val + s) ^ s;
         }
         j += 1;
         curr_n -= 1;
@@ -278,11 +281,11 @@ pub fn cwrsi(n: u32, k: u32, mut i: u32, y: &mut [i32]) {
     if curr_k > 0 {
         i -= 2 * curr_k as u32 - 1;
     }
-    y[j] = ((k0 - curr_k) + s2) ^ s2;
+    *y.at_mut(j) = ((k0 - curr_k) + s2) ^ s2;
     j += 1;
 
     let s1 = -(i as i32);
-    y[j] = (curr_k + s1) ^ s1;
+    *y.at_mut(j) = (curr_k + s1) ^ s1;
 }
 
 #[inline(always)]
@@ -313,8 +316,8 @@ pub fn decode_pulses(y: &mut [i32], n: u32, k: u32, rc: &mut RangeCoder) {
 fn pvq_search_n2(x: &[f32], y: &mut [i32], k: i32) {
     debug_assert!(x.len() >= 2 && y.len() >= 2);
 
-    let abs_x0 = x[0].abs();
-    let abs_x1 = x[1].abs();
+    let abs_x0 = x.at(0).abs();
+    let abs_x1 = x.at(1).abs();
     let sum = abs_x0 + abs_x1;
 
     if sum < 1e-15 {
@@ -325,7 +328,7 @@ fn pvq_search_n2(x: &[f32], y: &mut [i32], k: i32) {
 
     let rcp_sum = 1.0 / sum;
     let y0 = (k as f32 * abs_x0 * rcp_sum + 0.5).floor() as i32;
-    let y0 = y0.clamp(0, k);
+    let y0 = y0.clamped(0, k);
     let y1 = k - y0;
 
     y[0] = if x[0] >= 0.0 { y0 } else { -y0 };
@@ -426,10 +429,10 @@ fn pvq_search_n4(x: &[f32], y: &mut [i32], k: i32) {
 
     #[cfg(not(all(target_arch = "x86_64", not(feature = "scalar"))))]
     {
-        let ax0 = x[0].abs();
-        let ax1 = x[1].abs();
-        let ax2 = x[2].abs();
-        let ax3 = x[3].abs();
+        let ax0 = x.at(0).abs();
+        let ax1 = x.at(1).abs();
+        let ax2 = x.at(2).abs();
+        let ax3 = x.at(3).abs();
         let s0 = (x[0] < 0.0) as i32;
         let s1 = (x[1] < 0.0) as i32;
         let s2 = (x[2] < 0.0) as i32;
@@ -512,9 +515,9 @@ fn pvq_search_n4(x: &[f32], y: &mut [i32], k: i32) {
 pub fn pvq_search(x: &[f32], y: &mut [i32], k: i32, n: usize) {
     if k == 1 {
         let mut best_i = 0;
-        let mut best_abs = x[0].abs();
+        let mut best_abs = x.at(0).abs();
         for i in 1..n {
-            let abs_xi = x[i].abs();
+            let abs_xi = x.at(i).abs();
             if abs_xi > best_abs {
                 best_abs = abs_xi;
                 best_i = i;
@@ -523,8 +526,8 @@ pub fn pvq_search(x: &[f32], y: &mut [i32], k: i32, n: usize) {
         for j in 0..n {
             y[j] = 0;
         }
-        let sign: i32 = if x[best_i] >= 0.0 { 1 } else { -1 };
-        y[best_i] = sign;
+        let sign: i32 = if *x.at(best_i) >= 0.0 { 1 } else { -1 };
+        *y.at_mut(best_i) = sign;
         return;
     }
 
@@ -679,7 +682,7 @@ pub fn pvq_search_fast_select(x: &[f32], y: &mut [i32], k: i32, n: usize) -> f32
     let sum = {
         let mut s = 0.0f32;
         for i in 0..n {
-            abs_x_mu[i] = x[i].abs();
+            *abs_x_mu.at_mut(i) = x.at(i).abs();
             signs_mu[i] = if x[i] < 0.0 { -1i32 } else { 1i32 };
             s += abs_x_mu[i];
         }
@@ -821,7 +824,7 @@ pub fn pvq_search_fast_select(x: &[f32], y: &mut [i32], k: i32, n: usize) -> f32
                         best_id = i;
                     }
                 }
-                xy += abs_x[best_id];
+                xy += *abs_x.at(best_id);
                 yy += y2f[best_id];
                 y2f[best_id] += 2.0;
                 y[best_id] += 1;
@@ -860,7 +863,7 @@ pub fn pvq_search_fast_select(x: &[f32], y: &mut [i32], k: i32, n: usize) -> f32
 
             for b in 0..batch as usize {
                 let idx = scores[b].1;
-                xy += abs_x[idx];
+                xy += *abs_x.at(idx);
                 yy += y2f[idx] + 1.0;
                 y2f[idx] += 2.0;
                 y[idx] += 1;
@@ -984,7 +987,7 @@ fn pvq_search_small_k(x: &[f32], y: &mut [i32], k: i32, n: usize) {
     // Trim every buffer to `n` once. From here the loops index slices the
     // compiler already knows are exactly `n` long, so the indexing carries no
     // check and needs no raw pointers to say so.
-    let x = &x[..n];
+    let x = x.at(..n);
     let abs_x = &mut abs_x_buf[..n];
     let y2f = &mut y2f_buf[..n];
     let sign_x = &mut sign_x_buf[..n];
@@ -1002,7 +1005,7 @@ fn pvq_search_small_k(x: &[f32], y: &mut [i32], k: i32, n: usize) {
     for _ in 0..k {
         yy += 1.0;
 
-        let rxy0 = xy + abs_x[0];
+        let rxy0 = xy + *abs_x.at(0);
         let mut best_id = 0usize;
         let mut best_num = rxy0 * rxy0;
         let mut best_den = yy + y2f[0];
@@ -1037,7 +1040,7 @@ fn pvq_search_small_k(x: &[f32], y: &mut [i32], k: i32, n: usize) {
             }
         }
 
-        xy += abs_x[best_id];
+        xy += *abs_x.at(best_id);
         yy += y2f[best_id];
         y2f[best_id] += 2.0;
         y[best_id] += 1;
@@ -1102,7 +1105,7 @@ fn pvq_search_scalar(x: &[f32], y: &mut [i32], k: i32, n: usize) {
     let sum = {
         let mut s = 0.0f32;
         for i in 0..n {
-            let xi = x[i];
+            let xi = *x.at(i);
             let abs_xi = xi.abs();
             abs_x[i] = abs_xi;
             s += abs_xi;
@@ -1144,7 +1147,7 @@ fn pvq_search_scalar(x: &[f32], y: &mut [i32], k: i32, n: usize) {
     while k > 0 {
         yy += 1.0;
 
-        let rxy0 = xy + abs_x[0];
+        let rxy0 = xy + *abs_x.at(0);
         let mut best_id = 0usize;
         let mut best_num = rxy0 * rxy0;
         let mut best_den = yy + y2f[0];
@@ -1163,7 +1166,7 @@ fn pvq_search_scalar(x: &[f32], y: &mut [i32], k: i32, n: usize) {
             i += 1;
         }
 
-        xy += abs_x[best_id];
+        xy += *abs_x.at(best_id);
         yy += y2f[best_id];
         y2f[best_id] += 2.0;
         y[best_id] += 1;
@@ -1381,15 +1384,15 @@ fn exp_rotation1(x: &mut [f32], len: usize, stride: usize, c: f32, s: f32) {
 fn exp_rotation1_scalar(x: &mut [f32], len: usize, stride: usize, c: f32, s: f32) {
     let ms = -s;
     for i in 0..(len - stride) {
-        let x1 = x[i];
-        let x2 = x[i + stride];
+        let x1 = *x.at(i);
+        let x2 = *x.at(i + stride);
         x[i + stride] = c * x2 + s * x1;
         x[i] = c * x1 + ms * x2;
     }
     if len >= 2 * stride {
         for i in (0..(len - 2 * stride)).rev() {
-            let x1 = x[i];
-            let x2 = x[i + stride];
+            let x1 = *x.at(i);
+            let x2 = *x.at(i + stride);
             x[i + stride] = c * x2 + s * x1;
             x[i] = c * x1 + ms * x2;
         }
@@ -1475,7 +1478,7 @@ pub fn exp_rotation(x: &mut [f32], length: usize, dir: i32, stride: usize, k: i3
     let block_len = length / stride;
     for i in 0..stride {
         let x_offset = i * block_len;
-        let x_subset = &mut x[x_offset..x_offset + block_len];
+        let x_subset = x.at_mut(x_offset..x_offset + block_len);
         if dir < 0 {
             if stride2 != 0 {
                 exp_rotation1(x_subset, block_len, stride2, s, c);
@@ -1556,7 +1559,7 @@ pub fn extract_collapse_mask(iy: &[i32], n: usize, b: usize) -> u32 {
             let mut tmp = 0i32;
             let base = i * n0;
             for j in 0..n0 {
-                tmp |= iy[base + j];
+                tmp |= *iy.at(base + j);
             }
             if tmp != 0 {
                 collapse_mask |= 1 << i;
@@ -1734,12 +1737,12 @@ fn alg_quant_resynth_scalar(y: &[i32], x: &mut [f32], n: usize, gain: f32) {
     let mut ryy = 0.0f32;
     for i in 0..n {
         let v = y[i] as f32;
-        x[i] = v;
+        *x.at_mut(i) = v;
         ryy += v * v;
     }
     let g = gain / (1e-15 + ryy).sqrt();
     for i in 0..n {
-        x[i] *= g;
+        *x.at_mut(i) *= g;
     }
 }
 
@@ -1762,7 +1765,7 @@ pub fn alg_quant(
     gain: f32,
     resynth: bool,
 ) -> u32 {
-    let y = &mut y[..n];
+    let y = y.at_mut(..n);
 
     exp_rotation(x, n, 1, stride, k, spread);
     pvq_search(x, y, k, n);
@@ -1794,7 +1797,7 @@ pub fn alg_unquant(
     rc: &mut RangeCoder,
     gain: f32,
 ) -> u32 {
-    decode_pulses(&mut y[..n], n as u32, k as u32, rc);
+    decode_pulses(y.at_mut(..n), n as u32, k as u32, rc);
 
     let mask = extract_collapse_mask(&y[..n], n, stride);
 

@@ -1,3 +1,6 @@
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
 use crate::silk::macros::*;
 use crate::silk::nlsf::silk_bwexpander_32;
 
@@ -33,12 +36,12 @@ pub fn silk_lpc_fit(a_qout: &mut [i16], a_qin: &mut [i32], qout: i32, qin: i32, 
 
     if i == 10 {
         for k in 0..d {
-            a_qout[k] = silk_sat16(silk_rshift_round(a_qin[k], qin - qout)) as i16;
+            a_qout[k] = silk_sat16(silk_rshift_round(*a_qin.at(k), qin - qout)) as i16;
             a_qin[k] = (a_qout[k] as i32) << (qin - qout);
         }
     } else {
         for k in 0..d {
-            a_qout[k] = silk_rshift_round(a_qin[k], qin - qout) as i16;
+            a_qout[k] = silk_rshift_round(*a_qin.at(k), qin - qout) as i16;
         }
     }
 }

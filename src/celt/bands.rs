@@ -1,10 +1,13 @@
 // VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
 // condition below is false, so no SIMD kernel is compiled.
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
 #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
 use super::have_avx2_fma;
 use crate::celt::modes::CeltMode;
 use crate::celt::pvq::*;
 use crate::celt::rate::{bits2pulses, get_pulses, pulses2bits};
+use crate::one_site::At;
 use crate::range_coder::BITRES;
 use crate::range_coder::RangeCoder;
 use crate::range_coder::tell_frac_inline;
@@ -222,8 +225,8 @@ fn haar1_scalar(x: &mut [f32], n0: usize, stride: usize) {
         for j in 0..n {
             let idx1 = stride * 2 * j + i;
             let idx2 = stride * (2 * j + 1) + i;
-            let tmp1 = scale * x[idx1];
-            let tmp2 = scale * x[idx2];
+            let tmp1 = scale * *x.at(idx1);
+            let tmp2 = scale * *x.at(idx2);
             x[idx1] = tmp1 + tmp2;
             x[idx2] = tmp1 - tmp2;
         }
@@ -428,7 +431,7 @@ pub fn stereo_itheta(x: &[f32], y: &[f32], stereo: bool, n: usize) -> i32 {
     } else {
         for i in 0..n {
             emid += x[i] * x[i];
-            eside += y[i] * y[i];
+            eside += *y.at(i) * y[i];
         }
     }
     let mid = emid.sqrt();
@@ -489,7 +492,7 @@ pub fn compute_theta(
     stereo: bool,
     fill: &mut u32,
 ) {
-    let pulse_cap = ctx.m.log_n[ctx.i] as i32 + (lm << BITRES);
+    let pulse_cap = *ctx.m.log_n.at(ctx.i) as i32 + (lm << BITRES);
     let offset = (pulse_cap >> 1) - if stereo && n == 2 { 16 } else { 4 };
     let mut qn = compute_qn(n, *b, offset, pulse_cap, stereo);
 
@@ -722,11 +725,11 @@ fn quant_partition_encode(
     // Check split condition FIRST (matching C's quant_partition which checks this before dispatch)
     let should_split = if lm >= 0 && n > 2 {
         let cache_idx = (lm + 1) as usize * ctx.m.nb_ebands + ctx.i;
-        let cache_base = ctx.m.cache.index[cache_idx];
+        let cache_base = *ctx.m.cache.index.at(cache_idx);
         if cache_base >= 0 {
-            let cache = &ctx.m.cache.bits[cache_base as usize..];
-            let max_q = cache[0] as usize;
-            b > (cache[max_q] as i32) + 12
+            let cache = ctx.m.cache.bits.at(cache_base as usize..);
+            let max_q = *cache.at(0) as usize;
+            b > (*cache.at(max_q) as i32) + 12
         } else {
             false
         }
@@ -907,11 +910,11 @@ pub fn quant_partition(
     This matches the C code which checks this at the top of quant_partition. */
     let should_split = if lm >= 0 && n > 2 {
         let cache_idx = (lm + 1) as usize * ctx.m.nb_ebands + ctx.i;
-        let cache_base = ctx.m.cache.index[cache_idx];
+        let cache_base = *ctx.m.cache.index.at(cache_idx);
         if cache_base >= 0 {
-            let cache = &ctx.m.cache.bits[cache_base as usize..];
-            let max_q = cache[0] as usize;
-            b > (cache[max_q] as i32) + 12
+            let cache = ctx.m.cache.bits.at(cache_base as usize..);
+            let max_q = *cache.at(0) as usize;
+            b > (*cache.at(max_q) as i32) + 12
         } else {
             false
         }
@@ -1128,7 +1131,7 @@ pub fn quant_partition(
                 let cm_mask = (1u32 << b_blocks) - 1;
                 let fill_masked = fill & cm_mask;
                 if fill_masked == 0 {
-                    x[..n].fill(0.0);
+                    x.at_mut(..n).fill(0.0);
                 } else if let Some(lb) = lowband {
                     // The dither is a serial LCG, so there is nothing here to
                     // vectorise: a NEON version of this loop still had to draw
@@ -1136,7 +1139,7 @@ pub fn quant_partition(
                     // and load them back before the vector add.
                     for j in 0..n {
                         ctx.seed = celt_lcg_rand(ctx.seed);
-                        x[j] = lb[j]
+                        *x.at_mut(j) = *lb.at(j)
                             + if ctx.seed & 0x8000 != 0 {
                                 1.0 / 256.0
                             } else {
@@ -1146,7 +1149,7 @@ pub fn quant_partition(
                     renormalise_vector(x, n, gain);
                     cm = fill_masked;
                 } else {
-                    for xv in x[..n].iter_mut() {
+                    for xv in x.at_mut(..n).iter_mut() {
                         ctx.seed = celt_lcg_rand(ctx.seed);
                         *xv = ((ctx.seed as i32 >> 20) as f32) / 16384.0;
                     }
@@ -1163,7 +1166,7 @@ pub fn deinterleave_hadamard(x: &mut [f32], n0: usize, stride: usize, hadamard: 
     let n = n0 * stride;
 
     let mut tmp_buf = [0.0f32; MAX_PVQ_N];
-    let tmp = &mut tmp_buf[..n];
+    let tmp = tmp_buf.at_mut(..n);
     if hadamard {
         let offset = match stride {
             2 => 0,
@@ -1172,26 +1175,26 @@ pub fn deinterleave_hadamard(x: &mut [f32], n0: usize, stride: usize, hadamard: 
             16 => 14,
             _ => 0,
         };
-        let ordery = &ORDERY_TABLE[offset..offset + stride];
+        let ordery = ORDERY_TABLE.at(offset..offset + stride);
         for i in 0..stride {
             for j in 0..n0 {
-                tmp[ordery[i] as usize * n0 + j] = x[j * stride + i];
+                *tmp.at_mut(ordery[i] as usize * n0 + j) = *x.at(j * stride + i);
             }
         }
     } else {
         for i in 0..stride {
             for j in 0..n0 {
-                tmp[i * n0 + j] = x[j * stride + i];
+                *tmp.at_mut(i * n0 + j) = *x.at(j * stride + i);
             }
         }
     }
-    x[..n].copy_from_slice(tmp);
+    x.at_mut(..n).copy_from_slice(tmp);
 }
 
 pub fn interleave_hadamard(x: &mut [f32], n0: usize, stride: usize, hadamard: bool) {
     let n = n0 * stride;
     let mut tmp_buf = [0.0f32; MAX_PVQ_N];
-    let tmp = &mut tmp_buf[..n];
+    let tmp = tmp_buf.at_mut(..n);
     if hadamard {
         let offset = match stride {
             2 => 0,
@@ -1200,20 +1203,20 @@ pub fn interleave_hadamard(x: &mut [f32], n0: usize, stride: usize, hadamard: bo
             16 => 14,
             _ => 0,
         };
-        let ordery = &ORDERY_TABLE[offset..offset + stride];
+        let ordery = ORDERY_TABLE.at(offset..offset + stride);
         for i in 0..stride {
             for j in 0..n0 {
-                tmp[j * stride + i] = x[ordery[i] as usize * n0 + j];
+                *tmp.at_mut(j * stride + i) = *x.at(ordery[i] as usize * n0 + j);
             }
         }
     } else {
         for i in 0..stride {
             for j in 0..n0 {
-                tmp[j * stride + i] = x[i * n0 + j];
+                *tmp.at_mut(j * stride + i) = *x.at(i * n0 + j);
             }
         }
     }
-    x[..n].copy_from_slice(tmp);
+    x.at_mut(..n).copy_from_slice(tmp);
 }
 
 const ORDERY_TABLE: [i32; 30] = [
@@ -1260,7 +1263,7 @@ fn quant_band_n1(
         // just X[0] — NOT X[0]/16 (that /16 is the fixed-point interpretation). The
         // stray /16 shrank the n=1 fold source 16x, corrupting the folded high bands
         // of low-rate frames (e.g. 2.5 ms FB stereo) that fold from these bands.
-        l_out[0] = x[0];
+        *l_out.at_mut(0) = x[0];
     }
     1
 }
@@ -1309,7 +1312,7 @@ pub fn quant_band(
             haar1(lb, n >> k, 1 << k);
         }
         fill = (BIT_INTERLEAVE_TABLE[(fill & 0xF) as usize] as u32)
-            | ((BIT_INTERLEAVE_TABLE[(fill >> 4) as usize] as u32) << 2);
+            | ((*BIT_INTERLEAVE_TABLE.at((fill >> 4) as usize) as u32) << 2);
     }
     b_blocks >>= recombine;
     n_b <<= recombine;
@@ -1391,7 +1394,7 @@ pub fn quant_band(
         if let Some(lb_out) = lowband_out {
             let scale = (n0 as f32).sqrt();
             for j in 0..n0 {
-                lb_out[j] = scale * x[j];
+                *lb_out.at_mut(j) = scale * x[j];
             }
         }
         cm &= (1u32 << b_final) - 1;
@@ -1449,8 +1452,8 @@ fn intensity_stereo(
     band: usize,
     n: usize,
 ) {
-    let left = band_e[band].max(MIN_STEREO_ENERGY);
-    let right = band_e[m.nb_ebands + band].max(MIN_STEREO_ENERGY);
+    let left = band_e.at(band).max(MIN_STEREO_ENERGY);
+    let right = band_e.at(m.nb_ebands + band).max(MIN_STEREO_ENERGY);
     let norm = (left * left + right * right).sqrt().max(MIN_STEREO_ENERGY);
     let a1 = left / norm;
     let a2 = right / norm;
@@ -1503,12 +1506,12 @@ fn prepare_lowband_views<'a>(
     } else {
         None
     }) else {
-        let lb_out = out_range.map(|(s, e)| &mut norm[s..e]);
+        let lb_out = out_range.map(|(s, e)| norm.at_mut(s..e));
         return (None, lb_out);
     };
     let lb_end = lb_start + n;
     if lb_end > len {
-        let lb_out = out_range.map(|(s, e)| &mut norm[s..e]);
+        let lb_out = out_range.map(|(s, e)| norm.at_mut(s..e));
         return (None, lb_out);
     }
 
@@ -1521,31 +1524,31 @@ fn prepare_lowband_views<'a>(
         // would lose its lowband — what the two bail-outs above already do with
         // geometry that does not fit — instead of writing past the buffer.
         let Some(scratch) = lowband_scratch.get_mut(..n) else {
-            let lb_out = out_range.map(|(s, e)| &mut norm[s..e]);
+            let lb_out = out_range.map(|(s, e)| norm.at_mut(s..e));
             return (None, lb_out);
         };
-        scratch.copy_from_slice(&norm[lb_start..lb_end]);
-        let lb_out = out_range.map(|(s, e)| &mut norm[s..e]);
+        scratch.copy_from_slice(norm.at(lb_start..lb_end));
+        let lb_out = out_range.map(|(s, e)| norm.at_mut(s..e));
         return (Some(scratch), lb_out);
     }
 
     if let Some((out_start, out_end)) = out_range {
         if lb_end <= out_start {
             let (left, right) = norm.split_at_mut(out_start);
-            let lb = Some(&mut left[lb_start..lb_end]);
-            let lb_out = Some(&mut right[..(out_end - out_start)]);
+            let lb = Some(left.at_mut(lb_start..lb_end));
+            let lb_out = Some(right.at_mut(..(out_end - out_start)));
             return (lb, lb_out);
         }
         if out_end <= lb_start {
             let (left, right) = norm.split_at_mut(lb_start);
-            let lb_out = Some(&mut left[out_start..out_end]);
-            let lb = Some(&mut right[..n]);
+            let lb_out = Some(left.at_mut(out_start..out_end));
+            let lb = Some(right.at_mut(..n));
             return (lb, lb_out);
         }
-        return (Some(&mut norm[lb_start..lb_end]), None);
+        return (Some(norm.at_mut(lb_start..lb_end)), None);
     }
 
-    (Some(&mut norm[lb_start..lb_end]), None)
+    (Some(norm.at_mut(lb_start..lb_end)), None)
 }
 
 #[inline(always)]
@@ -1567,10 +1570,10 @@ pub fn quant_band_stereo(
     }
 
     if ctx.encode
-        && (ctx.band_e[ctx.i] < MIN_STEREO_ENERGY
-            || ctx.band_e[ctx.m.nb_ebands + ctx.i] < MIN_STEREO_ENERGY)
+        && (*ctx.band_e.at(ctx.i) < MIN_STEREO_ENERGY
+            || *ctx.band_e.at(ctx.m.nb_ebands + ctx.i) < MIN_STEREO_ENERGY)
     {
-        if ctx.band_e[ctx.i] > ctx.band_e[ctx.m.nb_ebands + ctx.i] {
+        if ctx.band_e[ctx.i] > *ctx.band_e.at(ctx.m.nb_ebands + ctx.i) {
             y.copy_from_slice(x);
         } else {
             x.copy_from_slice(y);
@@ -1801,14 +1804,14 @@ pub fn quant_all_bands(
     let c_channels = if y.is_some() { 2 } else { 1 };
     let m_val = 1usize << lm as usize;
 
-    let norm_offset = m_val * (m.e_bands[start] as usize);
-    let norm_size = m_val * (m.e_bands[m.nb_ebands - 1] as usize) - norm_offset;
+    let norm_offset = m_val * (*m.e_bands.at(start) as usize);
+    let norm_size = m_val * (*m.e_bands.at(m.nb_ebands - 1) as usize) - norm_offset;
 
     const MAX_NORM_SIZE: usize = 800;
     debug_assert!(norm_size <= MAX_NORM_SIZE);
 
     let mut norm_buf = [0.0f32; MAX_NORM_SIZE];
-    let norm = &mut norm_buf[..norm_size];
+    let norm = norm_buf.at_mut(..norm_size);
     let mut norm2_buf = [0.0f32; MAX_NORM_SIZE];
     let norm2 = &mut norm2_buf[..norm_size];
 
@@ -1827,7 +1830,7 @@ pub fn quant_all_bands(
 
     for i in start..end {
         let e_band_i = e_bands[i] as usize;
-        let e_band_i1 = e_bands[i + 1] as usize;
+        let e_band_i1 = *e_bands.at(i + 1) as usize;
         let offset = m_val * e_band_i;
         let n = m_val * (e_band_i1 - e_band_i);
         // A malformed frame (inconsistent LM / band layout vs the buffer) can push
@@ -1848,11 +1851,11 @@ pub fn quant_all_bands(
         let mut b = 0i32;
         if i < coded_bands as usize {
             let curr_balance = celt_sudiv(balance_val, 3i32.min(coded_bands - i as i32));
-            b = 0i32.max(16383i32.min((remaining_bits + 1).min(pulses[i] + curr_balance)));
+            b = 0i32.max(16383i32.min((remaining_bits + 1).min(*pulses.at(i) + curr_balance)));
         }
 
         let norm_pos = m_val * e_band_i - norm_offset;
-        let tf_change = tf_res[i];
+        let tf_change = *tf_res.at(i);
 
         let mut effective_lowband: i32 = -1;
         let mut x_cm: u32;
@@ -1876,7 +1879,9 @@ pub fn quant_all_bands(
 
         if lowband_offset != 0 && (spread != SPREAD_AGGRESSIVE || b_blocks > 1 || tf_change < 0) {
             effective_lowband = 0i32.max(
-                (m_val * e_bands[lowband_offset] as usize) as i32 - norm_offset as i32 - n as i32,
+                (m_val * *e_bands.at(lowband_offset) as usize) as i32
+                    - norm_offset as i32
+                    - n as i32,
             );
             let el_abs = effective_lowband as usize + norm_offset;
 
@@ -1900,8 +1905,8 @@ pub fn quant_all_bands(
             y_cm = 0;
             let mut fi = fold_start;
             loop {
-                x_cm |= collapse_masks[fi * c_channels];
-                y_cm |= collapse_masks[fi * c_channels + c_channels - 1];
+                x_cm |= *collapse_masks.at(fi * c_channels);
+                y_cm |= *collapse_masks.at(fi * c_channels + c_channels - 1);
                 fi += 1;
                 if fi >= fold_end {
                     break;
@@ -1929,20 +1934,20 @@ pub fn quant_all_bands(
             pulses: &mut pvq_pulses,
         };
 
-        let x_slice = &mut x[offset..offset + n];
+        let x_slice = x.at_mut(offset..offset + n);
         let band_uses_direct_norm = i >= m.eff_ebands;
         let allow_lowband_scratch = !(band_uses_direct_norm || (last && !encode));
         if *dual_stereo && i == intensity {
             *dual_stereo = false;
             if resynth {
                 for j in 0..norm_pos {
-                    norm[j] = 0.5 * (norm[j] + norm2[j]);
+                    norm[j] = 0.5 * (*norm.at(j) + norm2[j]);
                 }
             }
         }
 
         if *dual_stereo {
-            let y_slice = &mut y.as_mut().unwrap()[offset..offset + n];
+            let y_slice = y.as_mut().unwrap().at_mut(offset..offset + n);
 
             let (lb_x, lb_out_x) = prepare_lowband_views(
                 norm,
@@ -1988,7 +1993,7 @@ pub fn quant_all_bands(
                 y_cm,
             );
         } else if let Some(y_all) = y.as_mut() {
-            let y_slice = &mut y_all[offset..offset + n];
+            let y_slice = y_all.at_mut(offset..offset + n);
             let (lb, lb_out) = prepare_lowband_views(
                 norm,
                 &mut lowband_scratch_buf,
@@ -2026,12 +2031,12 @@ pub fn quant_all_bands(
             y_cm = x_cm;
         }
 
-        collapse_masks[i * c_channels] = (x_cm & 0xFF) as u8 as u32;
+        *collapse_masks.at_mut(i * c_channels) = (x_cm & 0xFF) as u8 as u32;
         if c_channels == 2 {
-            collapse_masks[i * c_channels + 1] = (y_cm & 0xFF) as u8 as u32;
+            *collapse_masks.at_mut(i * c_channels + 1) = (y_cm & 0xFF) as u8 as u32;
         }
 
-        balance_val += pulses[i] + tell;
+        balance_val += *pulses.at(i) + tell;
         ctx_seed = ctx.seed;
         update_lowband = b > ((n as i32) << BITRES);
 
@@ -2198,7 +2203,8 @@ pub fn amp2log2(
 pub fn log2amp(m: &CeltMode, end: usize, band_e: &mut [f32], band_log_e: &[f32], channels: usize) {
     for c in 0..channels {
         for i in 0..end {
-            band_e[c * m.nb_ebands + i] = band_log_e[c * m.nb_ebands + i] + m.e_means[i];
+            *band_e.at_mut(c * m.nb_ebands + i) =
+                *band_log_e.at(c * m.nb_ebands + i) + *m.e_means.at(i);
         }
     }
 }
@@ -2327,19 +2333,19 @@ pub fn denormalise_bands(
 
     for c in 0..channels {
         for i in start..end {
-            let base = c * frame_size + ((m.e_bands[i] as usize) << lm);
-            let n = ((m.e_bands[i + 1] - m.e_bands[i]) as usize) << lm;
+            let base = c * frame_size + ((*m.e_bands.at(i) as usize) << lm);
+            let n = ((*m.e_bands.at(i + 1) - m.e_bands[i]) as usize) << lm;
             // A malformed frame (bad LM/band layout) can push this band past the
             // buffers; bail instead of slicing OOB (decode-path DoS). Inert for
             // valid streams.
             if base + n > x.len() || base + n > freq.len() {
                 break;
             }
-            let band_log = band_e[c * m.nb_ebands + i];
+            let band_log = *band_e.at(c * m.nb_ebands + i);
 
             // Match C: celt_exp2_db(MIN32(32.f, lg)) — cap gain to prevent overflow
             let g = (2.0f32).powf(band_log.min(32.0));
-            let src = &x[base..base + n];
+            let src = x.at(base..base + n);
             let dst = &mut freq[base..base + n];
             #[cfg(all(target_arch = "x86_64", not(feature = "scalar")))]
             if n >= 8 && use_avx2 {
@@ -2519,7 +2525,7 @@ pub fn renormalise_vector(x: &mut [f32], n: usize, gain: f32) {
     #[cfg(all(not(all(target_arch = "aarch64", not(feature = "scalar"))), not(all(target_arch = "x86_64", not(feature = "scalar")))))]
     {
         let mut e = 1e-15f32;
-        for &xv in x[..n].iter() {
+        for &xv in x.at(..n).iter() {
             e += xv * xv;
         }
         let norm = gain / e.sqrt();
@@ -2556,9 +2562,9 @@ pub fn anti_collapse(
     mut seed: u32,
 ) -> u32 {
     for i in start..end {
-        let n0 = (m.e_bands[i + 1] - m.e_bands[i]) as usize;
+        let n0 = (*m.e_bands.at(i + 1) - m.e_bands[i]) as usize;
         let depth = if n0 > 0 {
-            ((1 + pulses[i]) / n0 as i32) >> lm
+            ((1 + *pulses.at(i)) / n0 as i32) >> lm
         } else {
             0
         };
@@ -2567,19 +2573,19 @@ pub fn anti_collapse(
         let sqrt_1 = 1.0 / ((n0 << lm) as f32).sqrt();
 
         for c in 0..channels {
-            let p1 = prev1_log_e[c * m.nb_ebands + i];
-            let p2 = prev2_log_e[c * m.nb_ebands + i];
+            let p1 = *prev1_log_e.at(c * m.nb_ebands + i);
+            let p2 = *prev2_log_e.at(c * m.nb_ebands + i);
 
             let (p1_adj, p2_adj) = if channels == 1 && prev1_log_e.len() >= 2 * m.nb_ebands {
                 (
-                    p1.max(prev1_log_e[m.nb_ebands + i]),
-                    p2.max(prev2_log_e[m.nb_ebands + i]),
+                    p1.max(*prev1_log_e.at(m.nb_ebands + i)),
+                    p2.max(*prev2_log_e.at(m.nb_ebands + i)),
                 )
             } else {
                 (p1, p2)
             };
 
-            let e_diff = log_e[c * m.nb_ebands + i] - p1_adj.min(p2_adj);
+            let e_diff = *log_e.at(c * m.nb_ebands + i) - p1_adj.min(p2_adj);
             let e_diff = e_diff.max(0.0);
 
             let mut r = 2.0 * (-e_diff).exp2();
@@ -2592,16 +2598,17 @@ pub fn anti_collapse(
             let x_offset = c * size + ((m.e_bands[i] as usize) << lm);
             let mut renormalize = false;
             for k in 0..(1 << lm) {
-                if (collapse_masks[i * channels + c] & (1 << k)) == 0 {
+                if (*collapse_masks.at(i * channels + c) & (1 << k)) == 0 {
                     for j in 0..n0 {
                         seed = celt_lcg_rand(seed);
-                        x_buf[x_offset + (j << lm) + k] = if (seed & 0x8000) != 0 { r } else { -r };
+                        *x_buf.at_mut(x_offset + (j << lm) + k) =
+                            if (seed & 0x8000) != 0 { r } else { -r };
                     }
                     renormalize = true;
                 }
             }
             if renormalize {
-                renormalise_vector(&mut x_buf[x_offset..x_offset + (n0 << lm)], n0 << lm, 1.0);
+                renormalise_vector(x_buf.at_mut(x_offset..x_offset + (n0 << lm)), n0 << lm, 1.0);
             }
         }
     }

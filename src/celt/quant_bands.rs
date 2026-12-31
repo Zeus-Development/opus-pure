@@ -1,4 +1,7 @@
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
 use crate::celt::modes::CeltMode;
+use crate::one_site::At;
 use crate::range_coder::RangeCoder;
 
 pub const PRED_COEF: [f32; 4] = [
@@ -305,7 +308,7 @@ pub fn unquant_coarse_energy(
     channels: usize,
     lm: usize,
 ) {
-    let prob_model = &E_PROB_MODEL[lm][if intra { 1 } else { 0 }];
+    let prob_model = E_PROB_MODEL.at(lm).at(if intra { 1 } else { 0 });
     let coef = if intra { 0.0 } else { PRED_COEF[lm] };
     let beta = if intra { BETA_INTRA } else { BETA_COEF[lm] };
     debug_assert!(channels <= 2);
@@ -330,11 +333,11 @@ pub fn unquant_coarse_energy(
             };
 
             // Clamp in-place, matching C: oldEBands[i] = MAXG(-GCONST(9.f), oldEBands[i])
-            old_e_bands[c * m.nb_ebands + i] = old_e_bands[c * m.nb_ebands + i].max(-9.0);
+            old_e_bands[c * m.nb_ebands + i] = old_e_bands.at(c * m.nb_ebands + i).max(-9.0);
             let old_e = old_e_bands[c * m.nb_ebands + i];
 
             let q = qi as f32;
-            let tmp = coef * old_e + prev[c] + q;
+            let tmp = coef * old_e + *prev.at(c) + q;
             old_e_bands[c * m.nb_ebands + i] = tmp;
             prev[c] = prev[c] + q - beta * q;
         }
@@ -378,13 +381,13 @@ pub fn unquant_fine_energy(
 ) {
     for i in start..end {
         for c in 0..channels {
-            let bits = fine_quant[i];
+            let bits = *fine_quant.at(i);
             if bits <= 0 {
                 continue;
             }
             let q = dec.dec_bits(bits as u32);
             let offset = (q as f32 + 0.5) / (1 << bits) as f32 - 0.5;
-            old_e_bands[c * m.nb_ebands + i] += offset;
+            *old_e_bands.at_mut(c * m.nb_ebands + i) += offset;
         }
     }
 }
@@ -444,7 +447,7 @@ pub fn unquant_energy_finalise(
     for priority in 0..2 {
         let mut i = start;
         while i < end && bits_left >= channels as i32 {
-            if fine_quant[i] >= 8 || fine_priority[i] != priority {
+            if *fine_quant.at(i) >= 8 || *fine_priority.at(i) != priority {
                 i += 1;
                 continue;
             }
@@ -453,7 +456,7 @@ pub fn unquant_energy_finalise(
                 let q2 = dec.dec_bits(1);
                 let offset =
                     (q2 as f32 - 0.5) * (1i32 << (14 - fine_quant[i] - 1)) as f32 * (1.0 / 16384.0);
-                old_e_bands[i + c * m.nb_ebands] += offset;
+                *old_e_bands.at_mut(i + c * m.nb_ebands) += offset;
                 bits_left -= 1;
                 c += 1;
             }

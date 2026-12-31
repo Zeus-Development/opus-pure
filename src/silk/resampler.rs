@@ -1,5 +1,8 @@
 // VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
 // condition below is false, so no SIMD kernel is compiled.
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
 use crate::silk::macros::*;
 
 const RESAMPLER_DOWN_ORDER_FIR2: usize = 36;
@@ -67,7 +70,7 @@ fn resampler_fir12_8(buf: &[i16], bi: usize, ti: usize) -> i32 {
     }
     let mut r = 0i32;
     for j in 0..8 {
-        r = r.wrapping_add((buf[bi + j] as i32) * (c[j] as i32));
+        r = r.wrapping_add((*buf.at(bi + j) as i32) * (c[j] as i32));
     }
     r
 }
@@ -225,27 +228,28 @@ impl SilkResampler {
 
         let n_samples = self.fs_in_khz - self.input_delay;
 
-        self.delay_buf[self.input_delay as usize..self.fs_in_khz as usize]
-            .copy_from_slice(&input[..n_samples as usize]);
+        self.delay_buf
+            .at_mut(self.input_delay as usize..self.fs_in_khz as usize)
+            .copy_from_slice(input.at(..n_samples as usize));
 
         match self.mode {
             ResamplerMode::Copy => {
-                out[..self.fs_in_khz as usize]
-                    .copy_from_slice(&self.delay_buf[..self.fs_in_khz as usize]);
+                out.at_mut(..self.fs_in_khz as usize)
+                    .copy_from_slice(self.delay_buf.at(..self.fs_in_khz as usize));
                 let remaining = (in_len - self.fs_in_khz) as usize;
-                out[self.fs_out_khz as usize..self.fs_out_khz as usize + remaining]
-                    .copy_from_slice(&input[n_samples as usize..n_samples as usize + remaining]);
+                out.at_mut(self.fs_out_khz as usize..self.fs_out_khz as usize + remaining)
+                    .copy_from_slice(input.at(n_samples as usize..n_samples as usize + remaining));
             }
             ResamplerMode::Up2HQ => {
                 silk_resampler_private_up2_hq(
                     &mut self.s_iir,
                     &mut out[..],
-                    &self.delay_buf[..self.fs_in_khz as usize],
+                    self.delay_buf.at(..self.fs_in_khz as usize),
                     self.fs_in_khz,
                 );
                 silk_resampler_private_up2_hq(
                     &mut self.s_iir,
-                    &mut out[self.fs_out_khz as usize..],
+                    out.at_mut(self.fs_out_khz as usize..),
                     &input[n_samples as usize..],
                     in_len - self.fs_in_khz,
                 );
@@ -264,7 +268,9 @@ impl SilkResampler {
         let delay = self.input_delay as usize;
         if delay > 0 {
             let src_start = (in_len as usize).saturating_sub(delay);
-            self.delay_buf[..delay].copy_from_slice(&input[src_start..src_start + delay]);
+            self.delay_buf
+                .at_mut(..delay)
+                .copy_from_slice(input.at(src_start..src_start + delay));
         }
 
         0
@@ -303,14 +309,15 @@ impl SilkResampler {
 
             let buf_len = 2 * n_samples_in + RESAMPLER_ORDER_FIR_12;
             let mut buf_arr = [0i16; MAX_BUF];
-            let buf = &mut buf_arr[..buf_len];
+            let buf = buf_arr.at_mut(..buf_len);
 
-            buf[..RESAMPLER_ORDER_FIR_12].copy_from_slice(&self.s_fir);
+            buf.at_mut(..RESAMPLER_ORDER_FIR_12)
+                .copy_from_slice(&self.s_fir);
 
             silk_resampler_private_up2_hq(
                 &mut self.s_iir,
                 &mut buf[RESAMPLER_ORDER_FIR_12..],
-                &input[in_idx..in_idx + n_samples_in],
+                input.at(in_idx..in_idx + n_samples_in),
                 n_samples_in as i32,
             );
 
@@ -344,7 +351,7 @@ impl SilkResampler {
 
 pub fn silk_resampler_private_up2_hq(s: &mut [i32], out: &mut [i16], input: &[i16], len: i32) {
     for k in 0..len as usize {
-        let in32 = (input[k] as i32) << 10;
+        let in32 = (*input.at(k) as i32) << 10;
 
         let y = in32 - s[0];
         let x = silk_smulwb(y, SILK_RESAMPLER_UP2_HQ_0[0] as i32);
@@ -361,7 +368,7 @@ pub fn silk_resampler_private_up2_hq(s: &mut [i32], out: &mut [i16], input: &[i1
         let out32_1 = s[2] + x;
         s[2] = out32_2 + x;
 
-        out[2 * k] = silk_sat16(silk_rshift_round(out32_1, 10)) as i16;
+        *out.at_mut(2 * k) = silk_sat16(silk_rshift_round(out32_1, 10)) as i16;
 
         let y = in32 - s[3];
         let x = silk_smulwb(y, SILK_RESAMPLER_UP2_HQ_1[0] as i32);
@@ -378,7 +385,7 @@ pub fn silk_resampler_private_up2_hq(s: &mut [i32], out: &mut [i16], input: &[i1
         let out32_1 = s[5] + x;
         s[5] = out32_2 + x;
 
-        out[2 * k + 1] = silk_sat16(silk_rshift_round(out32_1, 10)) as i16;
+        *out.at_mut(2 * k + 1) = silk_sat16(silk_rshift_round(out32_1, 10)) as i16;
     }
 }
 

@@ -1,3 +1,6 @@
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
 use crate::silk::define::{MAX_LPC_ORDER, NLSF_QUANT_LEVEL_ADJ};
 use crate::silk::macros::{silk_div32_16, silk_limit, silk_smlawb, silk_smulbb};
 use crate::silk::nlsf::silk_nlsf_stabilize;
@@ -13,7 +16,7 @@ fn silk_nlsf_residual_dequant(
 ) {
     let mut out_q10: i32 = 0;
     for i in (0..order as usize).rev() {
-        let pred_q10 = silk_smulbb(out_q10, pred_coef_q8[i] as i32) >> 8;
+        let pred_q10 = silk_smulbb(out_q10, *pred_coef_q8.at(i) as i32) >> 8;
         let mut current_out_q10 = (indices[i] as i32) << 10;
         if current_out_q10 > 0 {
             current_out_q10 -= NLSF_QUANT_LEVEL_ADJ;
@@ -48,12 +51,13 @@ pub fn silk_nlsf_decode(p_nlsf_q15: &mut [i16], nlsf_indices: &[i8], ps_nlsf_cb:
     );
 
     let cb1_index = nlsf_indices[0] as usize;
-    let p_cb_element = &ps_nlsf_cb.cb1_nlsf_q8[cb1_index * order_usize..];
-    let p_cb_wght_q9 = &ps_nlsf_cb.cb1_wght_q9[cb1_index * order_usize..];
+    let p_cb_element = ps_nlsf_cb.cb1_nlsf_q8.at(cb1_index * order_usize..);
+    let p_cb_wght_q9 = ps_nlsf_cb.cb1_wght_q9.at(cb1_index * order_usize..);
 
     for i in 0..order_usize {
-        let nlsf_q15_tmp = (silk_div32_16((res_q10[i] as i32) << 14, p_cb_wght_q9[i] as i32))
-            + ((p_cb_element[i] as i32) << 7);
+        let nlsf_q15_tmp =
+            (silk_div32_16((*res_q10.at(i) as i32) << 14, *p_cb_wght_q9.at(i) as i32))
+                + ((*p_cb_element.at(i) as i32) << 7);
         p_nlsf_q15[i] = silk_limit(nlsf_q15_tmp, 0, 32767) as i16;
     }
 

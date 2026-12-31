@@ -1,5 +1,8 @@
 // VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
 // condition below is false, so no SIMD kernel is compiled.
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
 use std::f32::consts::PI;
 
 pub const MAXFACTORS: usize = 8;
@@ -73,7 +76,7 @@ fn kf_factor(n_orig: usize, factors: &mut [i16; 2 * MAXFACTORS]) -> bool {
             return false;
         }
 
-        factors[2 * stages] = p as i16;
+        *factors.at_mut(2 * stages) = p as i16;
 
         if p == 2 && stages > 1 {
             factors[2 * stages] = 4;
@@ -92,7 +95,7 @@ fn kf_factor(n_orig: usize, factors: &mut [i16; 2 * MAXFACTORS]) -> bool {
 
     n = n_orig;
     for i in 0..stages {
-        n /= factors[2 * i] as usize;
+        n /= *factors.at(2 * i) as usize;
         factors[2 * i + 1] = n as i16;
     }
 
@@ -106,13 +109,13 @@ fn compute_bitrev_table(
     in_stride: usize,
     factors: &[i16],
 ) {
-    let p = factors[0] as i32;
-    let m = factors[1] as i32;
+    let p = *factors.at(0) as i32;
+    let m = *factors.at(1) as i32;
 
     if m == 1 {
         for j in 0..p {
             let idx = (j as usize) * fstride * in_stride;
-            f[idx] = (fout + j) as i16;
+            *f.at_mut(idx) = (fout + j) as i16;
         }
     } else {
         let mut fout = fout;
@@ -120,7 +123,7 @@ fn compute_bitrev_table(
         for _ in 0..p {
             compute_bitrev_table(
                 fout,
-                &mut f[f_offset..],
+                f.at_mut(f_offset..),
                 fstride * (p as usize),
                 in_stride,
                 &factors[2..],
@@ -281,7 +284,7 @@ unsafe fn kf_bfly2_m1_neon(fout: &mut [KissCpx], n: usize) {
 fn kf_bfly2_m1_scalar(fout: &mut [KissCpx], n: usize) {
     for i in 0..n {
         let idx = i * 2;
-        let t = fout[idx + 1];
+        let t = *fout.at(idx + 1);
         fout[idx + 1] = c_sub(&fout[idx], &t);
         fout[idx] = c_add(&fout[idx], &t);
     }
@@ -301,23 +304,23 @@ fn kf_bfly2(fout: &mut [KissCpx], m: usize, n: usize) {
         for i in 0..n {
             let base = i * 8;
 
-            let t = fout[base + 4];
+            let t = *fout.at(base + 4);
             fout[base + 4] = c_sub(&fout[base], &t);
             fout[base] = c_add(&fout[base], &t);
 
             let t = KissCpx::new(
-                (fout[base + 5].r + fout[base + 5].i) * tw,
+                (fout.at(base + 5).r + fout[base + 5].i) * tw,
                 (fout[base + 5].i - fout[base + 5].r) * tw,
             );
             fout[base + 5] = c_sub(&fout[base + 1], &t);
             fout[base + 1] = c_add(&fout[base + 1], &t);
 
-            let t = KissCpx::new(fout[base + 6].i, -fout[base + 6].r);
+            let t = KissCpx::new(fout.at(base + 6).i, -fout[base + 6].r);
             fout[base + 6] = c_sub(&fout[base + 2], &t);
             fout[base + 2] = c_add(&fout[base + 2], &t);
 
             let t = KissCpx::new(
-                (fout[base + 7].i - fout[base + 7].r) * tw,
+                (fout.at(base + 7).i - fout[base + 7].r) * tw,
                 -(fout[base + 7].i + fout[base + 7].r) * tw,
             );
             fout[base + 7] = c_sub(&fout[base + 3], &t);
@@ -407,9 +410,9 @@ fn kf_bfly4_m1_scalar(fout: &mut [KissCpx], n: usize) {
     for i in 0..n {
         let base = i * 4;
 
-        let scratch0 = c_sub(&fout[base], &fout[base + 2]);
+        let scratch0 = c_sub(fout.at(base), fout.at(base + 2));
         let sum02 = c_add(&fout[base], &fout[base + 2]);
-        let scratch1 = c_add(&fout[base + 1], &fout[base + 3]);
+        let scratch1 = c_add(&fout[base + 1], fout.at(base + 3));
         let diff13 = c_sub(&fout[base + 1], &fout[base + 3]);
 
         fout[base] = c_add(&sum02, &scratch1);
@@ -450,11 +453,11 @@ fn kf_bfly4(
                 for j in 0..m {
                     let idx = base + j;
 
-                    let scratch0 = c_mul(&fout[idx + m], &twiddles[tw1]);
-                    let scratch1 = c_mul(&fout[idx + m2], &twiddles[tw2]);
-                    let scratch2 = c_mul(&fout[idx + m3], &twiddles[tw3]);
+                    let scratch0 = c_mul(fout.at(idx + m), twiddles.at(tw1));
+                    let scratch1 = c_mul(fout.at(idx + m2), twiddles.at(tw2));
+                    let scratch2 = c_mul(fout.at(idx + m3), twiddles.at(tw3));
 
-                    let scratch5 = c_sub(&fout[idx], &scratch1);
+                    let scratch5 = c_sub(fout.at(idx), &scratch1);
                     fout[idx] = c_add(&fout[idx], &scratch1);
 
                     let scratch3 = c_add(&scratch0, &scratch2);
@@ -504,16 +507,18 @@ fn kf_bfly3(
             for j in 0..m {
                 let idx = base + j;
 
-                let scratch1 = c_mul(&fout[idx + m], &twiddles[tw1]);
-                let scratch2 = c_mul(&fout[idx + m2], &twiddles[tw2]);
+                let scratch1 = c_mul(fout.at(idx + m), twiddles.at(tw1));
+                let scratch2 = c_mul(fout.at(idx + m2), twiddles.at(tw2));
 
                 let scratch3 = c_add(&scratch1, &scratch2);
                 let scratch0 = c_sub(&scratch1, &scratch2);
 
                 let half_scratch3 = KissCpx::new(scratch3.r * 0.5, scratch3.i * 0.5);
 
-                let fout_m =
-                    KissCpx::new(fout[idx].r - half_scratch3.r, fout[idx].i - half_scratch3.i);
+                let fout_m = KissCpx::new(
+                    fout.at(idx).r - half_scratch3.r,
+                    fout[idx].i - half_scratch3.i,
+                );
 
                 let scratch0_scaled = KissCpx::new(scratch0.r * epi3_i, scratch0.i * epi3_i);
 
@@ -567,12 +572,12 @@ fn kf_bfly5(
                 let idx3 = idx0 + 3 * m;
                 let idx4 = idx0 + 4 * m;
 
-                let scratch0 = fout[idx0];
+                let scratch0 = *fout.at(idx0);
 
-                let scratch1 = c_mul(&fout[idx1], &twiddles[tw1]);
-                let scratch2 = c_mul(&fout[idx2], &twiddles[tw2]);
-                let scratch3 = c_mul(&fout[idx3], &twiddles[tw3]);
-                let scratch4 = c_mul(&fout[idx4], &twiddles[tw4]);
+                let scratch1 = c_mul(fout.at(idx1), twiddles.at(tw1));
+                let scratch2 = c_mul(fout.at(idx2), twiddles.at(tw2));
+                let scratch3 = c_mul(fout.at(idx3), twiddles.at(tw3));
+                let scratch4 = c_mul(fout.at(idx4), twiddles.at(tw4));
 
                 let scratch7 = c_add(&scratch1, &scratch4);
                 let scratch10 = c_sub(&scratch1, &scratch4);
@@ -941,7 +946,7 @@ pub fn opus_fft_impl(st: &KissFftState, fout: &mut [KissCpx]) {
     let mut m;
 
     loop {
-        let p = factors[2 * l] as usize;
+        let p = *factors.at(2 * l) as usize;
         m = factors[2 * l + 1] as usize;
         fstride[l + 1] = fstride[l] * p;
         l += 1;

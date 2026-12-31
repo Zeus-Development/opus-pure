@@ -1,5 +1,9 @@
 // VIPER-PATCH(scalar-only): under the feature `scalar` every target_arch
 // condition below is false, so no SIMD kernel is compiled.
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::{At, Clamped};
+
 pub(crate) mod bands;
 pub(crate) mod kiss_fft;
 pub(crate) mod lpc;
@@ -518,7 +522,7 @@ fn tf_decode(
     let tf_select_rsv = if lm > 0 && tell + logp < budget { 1 } else { 0 };
     let budget = budget - tf_select_rsv;
 
-    for tf_res_i in tf_res[start..end].iter_mut() {
+    for tf_res_i in tf_res.at_mut(start..end).iter_mut() {
         if tell + logp <= budget {
             curr ^= if rc.decode_bit_logp(logp as u32) {
                 1
@@ -542,8 +546,9 @@ fn tf_decode(
     }
 
     for tf_res_i in tf_res[start..end].iter_mut() {
-        *tf_res_i = TF_SELECT_TABLE[lm as usize]
-            [4 * (is_transient as usize) + 2 * (tf_select as usize) + (*tf_res_i as usize)]
+        *tf_res_i = *TF_SELECT_TABLE
+            .at(lm as usize)
+            .at(4 * (is_transient as usize) + 2 * (tf_select as usize) + (*tf_res_i as usize))
             as i32;
     }
 }
@@ -642,14 +647,14 @@ fn comb_filter_const_scalar(
     let mut x4;
     let mut x0;
 
-    x4 = x[x_idx - t - 2];
-    x3 = x[x_idx - t - 1];
-    x2 = x[x_idx - t];
-    x1 = x[x_idx - t + 1];
+    x4 = *x.at(x_idx - t - 2);
+    x3 = *x.at(x_idx - t - 1);
+    x2 = *x.at(x_idx - t);
+    x1 = *x.at(x_idx - t + 1);
 
     for i in 0..n {
-        x0 = x[x_idx + i - t + 2];
-        y[y_idx + i] = x[x_idx + i] + g10 * x2 + g11 * (x1 + x3) + g12 * (x0 + x4);
+        x0 = *x.at(x_idx + i - t + 2);
+        *y.at_mut(y_idx + i) = *x.at(x_idx + i) + g10 * x2 + g11 * (x1 + x3) + g12 * (x0 + x4);
         x4 = x3;
         x3 = x2;
         x2 = x1;
@@ -1020,7 +1025,8 @@ fn comb_filter(
 ) {
     if g0 == 0.0 && g1 == 0.0 {
         if x_idx != y_idx || !std::ptr::eq(x.as_ptr(), y.as_ptr()) {
-            y[y_idx..y_idx + n].copy_from_slice(&x[x_idx..x_idx + n]);
+            y.at_mut(y_idx..y_idx + n)
+                .copy_from_slice(x.at(x_idx..x_idx + n));
         }
         return;
     }
@@ -1034,18 +1040,18 @@ fn comb_filter(
         x_idx.saturating_sub(2).max(COMBFILTER_MINPERIOD),
     );
 
-    let g00 = g0 * PREFILTER_GAINS[tapset0 as usize][0];
+    let g00 = g0 * *PREFILTER_GAINS.at(tapset0 as usize).at(0);
     let g01 = g0 * PREFILTER_GAINS[tapset0 as usize][1];
     let g02 = g0 * PREFILTER_GAINS[tapset0 as usize][2];
 
-    let g10 = g1 * PREFILTER_GAINS[tapset1 as usize][0];
+    let g10 = g1 * *PREFILTER_GAINS.at(tapset1 as usize).at(0);
     let g11 = g1 * PREFILTER_GAINS[tapset1 as usize][1];
     let g12 = g1 * PREFILTER_GAINS[tapset1 as usize][2];
 
-    let mut x1 = x[x_idx - t1 + 1];
-    let mut x2 = x[x_idx - t1];
-    let mut x3 = x[x_idx - t1 - 1];
-    let mut x4 = x[x_idx - t1 - 2];
+    let mut x1 = *x.at(x_idx - t1 + 1);
+    let mut x2 = *x.at(x_idx - t1);
+    let mut x3 = *x.at(x_idx - t1 - 1);
+    let mut x4 = *x.at(x_idx - t1 - 2);
 
     let mut inner_overlap = overlap;
     if g0 == g1 && t0 == t1 && tapset0 == tapset1 {
@@ -1054,13 +1060,13 @@ fn comb_filter(
 
     let mut i = 0;
     while i < inner_overlap && i < n {
-        let x0 = x[x_idx + i - t1 + 2];
-        let f = window[i] * window[i];
-        y[y_idx + i] = x[x_idx + i]
+        let x0 = *x.at(x_idx + i - t1 + 2);
+        let f = *window.at(i) * window[i];
+        *y.at_mut(y_idx + i) = *x.at(x_idx + i)
             + (1.0 - f)
-                * (g00 * x[x_idx + i - t0]
-                    + g01 * (x[x_idx + i - t0 + 1] + x[x_idx + i - t0 - 1])
-                    + g02 * (x[x_idx + i - t0 + 2] + x[x_idx + i - t0 - 2]))
+                * (g00 * *x.at(x_idx + i - t0)
+                    + g01 * (*x.at(x_idx + i - t0 + 1) + *x.at(x_idx + i - t0 - 1))
+                    + g02 * (*x.at(x_idx + i - t0 + 2) + *x.at(x_idx + i - t0 - 2)))
             + f * (g10 * x2 + g11 * (x1 + x3) + g12 * (x0 + x4));
 
         x4 = x3;
@@ -1072,7 +1078,8 @@ fn comb_filter(
 
     if i < n {
         if g1 == 0.0 {
-            y[y_idx + i..y_idx + n].copy_from_slice(&x[x_idx + i..x_idx + n]);
+            y.at_mut(y_idx + i..y_idx + n)
+                .copy_from_slice(x.at(x_idx + i..x_idx + n));
         } else {
             comb_filter_const(y, x, y_idx + i, x_idx + i, t1, n - i, g10, g11, g12);
         }
@@ -1125,8 +1132,8 @@ fn prefilter_and_fold(
             0,
         );
         for i in 0..overlap / 2 {
-            decode_mem[base + i] =
-                window[i] * etmp[overlap - 1 - i] + window[overlap - 1 - i] * etmp[i];
+            *decode_mem.at_mut(base + i) = *window.at(i) * *etmp.at(overlap - 1 - i)
+                + *window.at(overlap - 1 - i) * *etmp.at(i);
         }
     }
 }
@@ -1206,7 +1213,7 @@ fn deemphasis(
 /// against libopus on fullband stereo, dropping it alone took 3.5 us off a
 /// 47.9 us frame.
 fn deemphasis_stereo(left: &[f32], right: &[f32], out: &mut [f32], coef: f32, mem: &mut [f32]) {
-    let (mut m0, mut m1) = (mem[0], mem[1]);
+    let (mut m0, mut m1) = (*mem.at(0), *mem.at(1));
     for ((frame, x0), x1) in out.as_chunks_mut::<2>().0.iter_mut().zip(left).zip(right) {
         let t0 = *x0 + VERY_SMALL + m0;
         let t1 = *x1 + VERY_SMALL + m1;
@@ -1240,14 +1247,14 @@ fn comb_filter_inplace(
         return;
     }
 
-    let t0 = t0.clamp(COMBFILTER_MINPERIOD, y_idx - 2);
+    let t0 = t0.clamped(COMBFILTER_MINPERIOD, y_idx - 2);
     let t1 = t1.clamp(COMBFILTER_MINPERIOD, y_idx - 2);
 
-    let g00 = g0 * PREFILTER_GAINS[tapset0 as usize][0];
+    let g00 = g0 * *PREFILTER_GAINS.at(tapset0 as usize).at(0);
     let g01 = g0 * PREFILTER_GAINS[tapset0 as usize][1];
     let g02 = g0 * PREFILTER_GAINS[tapset0 as usize][2];
 
-    let g10 = g1 * PREFILTER_GAINS[tapset1 as usize][0];
+    let g10 = g1 * *PREFILTER_GAINS.at(tapset1 as usize).at(0);
     let g11 = g1 * PREFILTER_GAINS[tapset1 as usize][1];
     let g12 = g1 * PREFILTER_GAINS[tapset1 as usize][2];
 
@@ -1259,18 +1266,18 @@ fn comb_filter_inplace(
     let mut i = 0;
     while i < inner_overlap && i < n {
         let idx = y_idx + i;
-        let f = window[i] * window[i];
-        let s = buf[idx]; // original input (not yet overwritten at idx)
-        let r0 = buf[idx - t0];
-        let r0p1 = buf[idx - t0 + 1];
-        let r0m1 = buf[idx - t0 - 1];
-        let r0p2 = buf[idx - t0 + 2];
-        let r0m2 = buf[idx - t0 - 2];
-        let r1 = buf[idx - t1];
-        let r1p1 = buf[idx - t1 + 1];
-        let r1m1 = buf[idx - t1 - 1];
-        let r1p2 = buf[idx - t1 + 2];
-        let r1m2 = buf[idx - t1 - 2];
+        let f = *window.at(i) * window[i];
+        let s = *buf.at(idx); // original input (not yet overwritten at idx)
+        let r0 = *buf.at(idx - t0);
+        let r0p1 = *buf.at(idx - t0 + 1);
+        let r0m1 = *buf.at(idx - t0 - 1);
+        let r0p2 = *buf.at(idx - t0 + 2);
+        let r0m2 = *buf.at(idx - t0 - 2);
+        let r1 = *buf.at(idx - t1);
+        let r1p1 = *buf.at(idx - t1 + 1);
+        let r1m1 = *buf.at(idx - t1 - 1);
+        let r1p2 = *buf.at(idx - t1 + 2);
+        let r1m2 = *buf.at(idx - t1 - 2);
         buf[idx] = s
             + (1.0 - f) * (g00 * r0 + g01 * (r0p1 + r0m1) + g02 * (r0p2 + r0m2))
             + f * (g10 * r1 + g11 * (r1p1 + r1m1) + g12 * (r1p2 + r1m2));
@@ -1292,12 +1299,12 @@ fn comb_filter_inplace(
     }
     while i < n {
         let idx = y_idx + i;
-        let s = buf[idx];
-        let r1 = buf[idx - t1];
-        let r1p1 = buf[idx - t1 + 1];
-        let r1m1 = buf[idx - t1 - 1];
-        let r1p2 = buf[idx - t1 + 2];
-        let r1m2 = buf[idx - t1 - 2];
+        let s = *buf.at(idx);
+        let r1 = *buf.at(idx - t1);
+        let r1p1 = *buf.at(idx - t1 + 1);
+        let r1m1 = *buf.at(idx - t1 - 1);
+        let r1p2 = *buf.at(idx - t1 + 2);
+        let r1m2 = *buf.at(idx - t1 - 2);
         buf[idx] = s + g10 * r1 + g11 * (r1p1 + r1m1) + g12 * (r1p2 + r1m2);
         i += 1;
     }
@@ -3401,7 +3408,10 @@ impl CeltDecoder {
         // stereo; after every mono frame ch0 is replicated to ch1 at frame end.)
         if channels == 1 {
             for i in 0..nb_ebands {
-                self.old_band_e[i] = self.old_band_e[i].max(self.old_band_e[nb_ebands + i]);
+                self.old_band_e[i] = self
+                    .old_band_e
+                    .at(i)
+                    .max(*self.old_band_e.at(nb_ebands + i));
             }
         }
 
@@ -3473,8 +3483,8 @@ impl CeltDecoder {
             for c in 0..2 {
                 for i in start_band..end_band {
                     let k = c * nb_ebands + i;
-                    let (e1, e2) = (self.old_band_e2[k], self.old_band_e3[k]);
-                    let mut e0 = self.old_band_e[k];
+                    let (e1, e2) = (*self.old_band_e2.at(k), *self.old_band_e3.at(k));
+                    let mut e0 = *self.old_band_e.at(k);
                     if e0 < e1.max(e2) {
                         let slope = (e1 - e0).max(0.5 * (e2 - e0)).min(2.0);
                         e0 -= ((1.0 + missing) * slope).max(0.0);
@@ -3498,8 +3508,8 @@ impl CeltDecoder {
             channels,
             lm,
         );
-        self.w_tf_res[..nb_ebands].fill(0);
-        let tf_res = &mut self.w_tf_res[..nb_ebands];
+        self.w_tf_res.at_mut(..nb_ebands).fill(0);
+        let tf_res = self.w_tf_res.at_mut(..nb_ebands);
         tf_decode(start_band, end_band, is_transient, tf_res, lm as i32, rc);
 
         let spread_decision = if rc.tell() + 4 <= total_bits {
@@ -3508,28 +3518,30 @@ impl CeltDecoder {
             SPREAD_NORMAL
         };
 
-        self.w_cap[..nb_ebands].fill(0);
-        let cap = &mut self.w_cap[..nb_ebands];
+        self.w_cap.at_mut(..nb_ebands).fill(0);
+        let cap = self.w_cap.at_mut(..nb_ebands);
         for (i, cap_i) in cap.iter_mut().enumerate() {
-            let n = (mode.e_bands[i + 1] - mode.e_bands[i]) << lm;
-            *cap_i = ((mode.cache.caps[nb_ebands * (2 * lm + channels - 1) + i] as i32 + 64)
+            let n = (*mode.e_bands.at(i + 1) - mode.e_bands[i]) << lm;
+            *cap_i = ((*mode.cache.caps.at(nb_ebands * (2 * lm + channels - 1) + i) as i32 + 64)
                 * channels as i32
                 * n as i32)
                 >> 2;
         }
 
-        self.w_offsets[..nb_ebands].fill(0);
-        let offsets = &mut self.w_offsets[..nb_ebands];
+        self.w_offsets.at_mut(..nb_ebands).fill(0);
+        let offsets = self.w_offsets.at_mut(..nb_ebands);
         let mut dynalloc_logp = 6i32;
         let mut total_bits_bitres = total_bits << BITRES;
         let mut tell_frac = rc.tell_frac();
         for i in start_band..end_band {
             let width =
-                channels as i32 * (mode.e_bands[i + 1] - mode.e_bands[i]) as i32 * (1 << lm);
+                channels as i32 * (*mode.e_bands.at(i + 1) - mode.e_bands[i]) as i32 * (1 << lm);
             let quanta = (width << BITRES).min((6i32 << BITRES).max(width));
             let mut dynalloc_loop_logp = dynalloc_logp;
             let mut boost = 0i32;
-            while tell_frac + (dynalloc_loop_logp << BITRES) < total_bits_bitres && boost < cap[i] {
+            while tell_frac + (dynalloc_loop_logp << BITRES) < total_bits_bitres
+                && boost < *cap.at(i)
+            {
                 let flag = rc.decode_bit_logp(dynalloc_loop_logp as u32);
                 tell_frac = rc.tell_frac();
                 if !flag {
@@ -3539,7 +3551,7 @@ impl CeltDecoder {
                 total_bits_bitres -= quanta;
                 dynalloc_loop_logp = 1;
             }
-            offsets[i] = boost;
+            *offsets.at_mut(i) = boost;
             if boost > 0 {
                 dynalloc_logp = dynalloc_logp.max(2) - 1;
                 dynalloc_logp = dynalloc_logp.max(2);
@@ -3565,18 +3577,18 @@ impl CeltDecoder {
         let mut intensity = 0;
         let mut dual_stereo_val = if channels == 2 { 1 } else { 0 };
         let mut balance = 0;
-        self.w_pulses[..nb_ebands].fill(0);
-        let pulses = &mut self.w_pulses[..nb_ebands];
+        self.w_pulses.at_mut(..nb_ebands).fill(0);
+        let pulses = self.w_pulses.at_mut(..nb_ebands);
 
         let ebands_stereo = if channels > 1 {
             nb_ebands * channels
         } else {
             nb_ebands
         };
-        self.w_fine_priority[..ebands_stereo].fill(0);
-        let fine_priority = &mut self.w_fine_priority[..ebands_stereo];
-        self.w_ebits[..ebands_stereo].fill(0);
-        let ebits = &mut self.w_ebits[..ebands_stereo];
+        self.w_fine_priority.at_mut(..ebands_stereo).fill(0);
+        let fine_priority = self.w_fine_priority.at_mut(..ebands_stereo);
+        self.w_ebits.at_mut(..ebands_stereo).fill(0);
+        let ebits = self.w_ebits.at_mut(..ebands_stereo);
 
         let alloc_bits = (total_bits << BITRES) - rc.tell_frac() - 1 - anti_collapse_rsv;
         let coded_bands = clt_compute_allocation(
@@ -3642,19 +3654,19 @@ impl CeltDecoder {
             );
         }
 
-        self.w_x[..frame_size * channels].fill(0.0);
+        self.w_x.at_mut(..frame_size * channels).fill(0.0);
 
         let x_pad_end = (frame_size * channels + STRIDE_ACCESS_PAD).min(self.w_x.len());
         let x = &mut self.w_x[..x_pad_end];
-        self.w_collapse_masks[..nb_ebands * channels].fill(0);
-        let collapse_masks = &mut self.w_collapse_masks[..nb_ebands * channels];
+        self.w_collapse_masks.at_mut(..nb_ebands * channels).fill(0);
+        let collapse_masks = self.w_collapse_masks.at_mut(..nb_ebands * channels);
 
         let (x_split, y_split) = x.split_at_mut(frame_size);
         let y_opt = if channels == 2 { Some(y_split) } else { None };
 
         let mut dual_stereo = dual_stereo_val != 0;
-        self.w_band_amp[..nb_ebands * channels].fill(0.0);
-        let band_amp = &mut self.w_band_amp[..nb_ebands * channels];
+        self.w_band_amp.at_mut(..nb_ebands * channels).fill(0.0);
+        let band_amp = self.w_band_amp.at_mut(..nb_ebands * channels);
         log2amp(mode, nb_ebands, band_amp, &self.old_band_e, channels);
         quant_all_bands(
             false,
@@ -3728,15 +3740,15 @@ impl CeltDecoder {
         // fade-out of the previous frame.
         if silence {
             for i in 0..channels * nb_ebands {
-                self.old_band_e[i] = -28.0;
+                *self.old_band_e.at_mut(i) = -28.0;
             }
         }
 
         // Recompute band_amp after unquant_energy_finalise, which adjusts old_band_e.
         // (Mirrors the encoder's resynth path: log2amp is called after quant_energy_finalise.)
         log2amp(mode, nb_ebands, band_amp, &self.old_band_e, channels);
-        self.w_freq[..frame_size * channels].fill(0.0);
-        let freq = &mut self.w_freq[..frame_size * channels];
+        self.w_freq.at_mut(..frame_size * channels).fill(0.0);
+        let freq = self.w_freq.at_mut(..frame_size * channels);
         if !silence {
             denormalise_bands(
                 mode,
@@ -3803,8 +3815,8 @@ impl CeltDecoder {
                     );
                 }
                 self.mode.mdct.backward(
-                    &freq[block_freq_idx..],
-                    &mut self.decode_mem[block_out_idx..],
+                    freq.at(block_freq_idx..),
+                    self.decode_mem.at_mut(block_out_idx..),
                     mode.window,
                     overlap,
                     shift,
@@ -3816,20 +3828,21 @@ impl CeltDecoder {
             // the identity in a float build (`arch.h`), so there is nothing to
             // transcribe: the clamp was a read-modify-write pass over the whole
             // frame that could not change a sample.
-            let pcm_frame = &mut self.w_pcm_frame[..frame_size];
-            pcm_frame.copy_from_slice(
-                &self.decode_mem[channel_mem_offset + out_syn_idx
-                    ..channel_mem_offset + out_syn_idx + frame_size],
-            );
+            let pcm_frame = self.w_pcm_frame.at_mut(..frame_size);
+            pcm_frame.copy_from_slice(self.decode_mem.at(
+                channel_mem_offset + out_syn_idx..channel_mem_offset + out_syn_idx + frame_size
+            ));
             if pf_on || self.prefilter_gain > 0.0 || self.prefilter_gain_old > 0.0 {
                 // Set up w_post = [prefilter_mem | pcm_frame] for history access.
                 // We apply combfilter in-place on w_post[COMBFILTER_MAXPERIOD..] so that
                 // later samples can reference already-filtered earlier samples, matching C's
                 // in-place comb_filter behavior.
                 self.w_post[..COMBFILTER_MAXPERIOD].copy_from_slice(
-                    &self.prefilter_mem[c * COMBFILTER_MAXPERIOD..(c + 1) * COMBFILTER_MAXPERIOD],
+                    self.prefilter_mem
+                        .at(c * COMBFILTER_MAXPERIOD..(c + 1) * COMBFILTER_MAXPERIOD),
                 );
-                self.w_post[COMBFILTER_MAXPERIOD..COMBFILTER_MAXPERIOD + frame_size]
+                self.w_post
+                    .at_mut(COMBFILTER_MAXPERIOD..COMBFILTER_MAXPERIOD + frame_size)
                     .copy_from_slice(pcm_frame);
 
                 let short_n = mode.short_mdct_size;
@@ -3866,11 +3879,15 @@ impl CeltDecoder {
                 }
 
                 pcm_frame.copy_from_slice(
-                    &self.w_post[COMBFILTER_MAXPERIOD..COMBFILTER_MAXPERIOD + frame_size],
+                    self.w_post
+                        .at(COMBFILTER_MAXPERIOD..COMBFILTER_MAXPERIOD + frame_size),
                 );
 
-                self.decode_mem[channel_mem_offset + out_syn_idx
-                    ..channel_mem_offset + out_syn_idx + frame_size]
+                self.decode_mem
+                    .at_mut(
+                        channel_mem_offset + out_syn_idx
+                            ..channel_mem_offset + out_syn_idx + frame_size,
+                    )
                     .copy_from_slice(pcm_frame);
             }
             // The postfilter's history window slides: the tail of the old
@@ -3879,7 +3896,8 @@ impl CeltDecoder {
             // buffer that was then overwritten in full.
             let base = c * COMBFILTER_MAXPERIOD;
             if frame_size >= COMBFILTER_MAXPERIOD {
-                self.prefilter_mem[base..base + COMBFILTER_MAXPERIOD]
+                self.prefilter_mem
+                    .at_mut(base..base + COMBFILTER_MAXPERIOD)
                     .copy_from_slice(&pcm_frame[frame_size - COMBFILTER_MAXPERIOD..]);
             } else {
                 self.prefilter_mem
@@ -3901,9 +3919,9 @@ impl CeltDecoder {
         if cc == 2 && downsample == 1 {
             let (mem_a, mem_b) = self.decode_mem.split_at(mem_size);
             deemphasis_stereo(
-                &mem_a[syn..syn + frame_size],
-                &mem_b[syn..syn + frame_size],
-                &mut pcm[..2 * out_len],
+                mem_a.at(syn..syn + frame_size),
+                mem_b.at(syn..syn + frame_size),
+                pcm.at_mut(..2 * out_len),
                 mode.preemph[0],
                 &mut self.preemph_mem,
             );
@@ -3911,12 +3929,12 @@ impl CeltDecoder {
             for c in 0..cc {
                 let src = c * mem_size + syn;
                 self.preemph_mem[c] = deemphasis(
-                    &self.decode_mem[src..src + frame_size],
-                    &mut pcm[c..],
+                    self.decode_mem.at(src..src + frame_size),
+                    pcm.at_mut(c..),
                     cc,
                     downsample,
                     mode.preemph[0],
-                    self.preemph_mem[c],
+                    *self.preemph_mem.at(c),
                 );
             }
         }
@@ -3947,7 +3965,7 @@ impl CeltDecoder {
         // pre-decode MAX-merge a first-frame-only event).
         if channels == 1 {
             let (ch0, ch1) = self.old_band_e.split_at_mut(nb_ebands);
-            ch1[..nb_ebands].copy_from_slice(&ch0[..nb_ebands]);
+            ch1.at_mut(..nb_ebands).copy_from_slice(&ch0[..nb_ebands]);
         }
 
         // oldLogE/oldLogE2 updates run over ALL state channels (2*nbEBands in
@@ -3957,7 +3975,7 @@ impl CeltDecoder {
             self.old_band_e2.copy_from_slice(&self.old_band_e);
         } else {
             for i in 0..2 * nb_ebands {
-                self.old_band_e2[i] = self.old_band_e2[i].min(self.old_band_e[i]);
+                self.old_band_e2[i] = self.old_band_e2.at(i).min(*self.old_band_e.at(i));
             }
         }
 
@@ -3967,8 +3985,8 @@ impl CeltDecoder {
         // belongs to what was playing before the silence.
         let max_background_increase = (160.min(self.loss_duration + (1 << lm)) as f32) * 0.001;
         for i in 0..2 * nb_ebands {
-            self.background_log_e[i] =
-                (self.background_log_e[i] + max_background_increase).min(self.old_band_e[i]);
+            self.background_log_e[i] = (*self.background_log_e.at(i) + max_background_increase)
+                .min(*self.old_band_e.at(i));
         }
 
         // "In case start or end were to change" (celt_decoder.c:1162-1174): zero
@@ -3977,14 +3995,14 @@ impl CeltDecoder {
         // bandwidths (end<21) mixing with full-band frames in one stream.
         for c in 0..2 {
             for i in 0..start_band {
-                self.old_band_e[c * nb_ebands + i] = 0.0;
-                self.old_band_e2[c * nb_ebands + i] = -28.0;
-                self.old_band_e3[c * nb_ebands + i] = -28.0;
+                *self.old_band_e.at_mut(c * nb_ebands + i) = 0.0;
+                *self.old_band_e2.at_mut(c * nb_ebands + i) = -28.0;
+                *self.old_band_e3.at_mut(c * nb_ebands + i) = -28.0;
             }
             for i in end_band..nb_ebands {
-                self.old_band_e[c * nb_ebands + i] = 0.0;
-                self.old_band_e2[c * nb_ebands + i] = -28.0;
-                self.old_band_e3[c * nb_ebands + i] = -28.0;
+                *self.old_band_e.at_mut(c * nb_ebands + i) = 0.0;
+                *self.old_band_e2.at_mut(c * nb_ebands + i) = -28.0;
+                *self.old_band_e3.at_mut(c * nb_ebands + i) = -28.0;
             }
         }
 
@@ -4039,12 +4057,12 @@ impl CeltDecoder {
         for ch in 0..c {
             let src = ch * mem_size + out_syn_idx;
             self.preemph_mem[ch] = deemphasis(
-                &self.decode_mem[src..src + n],
-                &mut pcm[ch..],
+                self.decode_mem.at(src..src + n),
+                pcm.at_mut(ch..),
                 c,
                 downsample,
                 coef,
-                self.preemph_mem[ch],
+                *self.preemph_mem.at(ch),
             );
         }
 
@@ -4056,11 +4074,11 @@ impl CeltDecoder {
         // frame-length out of place.
         for ch in 0..c {
             let base = ch * mem_size;
-            self.prefilter_mem[ch * COMBFILTER_MAXPERIOD..(ch + 1) * COMBFILTER_MAXPERIOD]
-                .copy_from_slice(
-                    &self.decode_mem[base + DECODE_BUFFER_SIZE - COMBFILTER_MAXPERIOD
-                        ..base + DECODE_BUFFER_SIZE],
-                );
+            self.prefilter_mem
+                .at_mut(ch * COMBFILTER_MAXPERIOD..(ch + 1) * COMBFILTER_MAXPERIOD)
+                .copy_from_slice(self.decode_mem.at(
+                    base + DECODE_BUFFER_SIZE - COMBFILTER_MAXPERIOD..base + DECODE_BUFFER_SIZE,
+                ));
         }
 
         // Saturate so a very long silence cannot wrap either counter.
@@ -4127,24 +4145,24 @@ impl CeltDecoder {
         };
         for ch in 0..c {
             for i in start..end {
-                let floor = self.background_log_e[ch * nb_ebands + i];
-                let e = &mut self.old_band_e[ch * nb_ebands + i];
+                let floor = *self.background_log_e.at(ch * nb_ebands + i);
+                let e = self.old_band_e.at_mut(ch * nb_ebands + i);
                 *e = (*e - decay).max(floor);
             }
         }
 
         let mut seed = self.rng;
-        self.w_x[..n * c].fill(0.0);
+        self.w_x.at_mut(..n * c).fill(0.0);
         for ch in 0..c {
             for i in start..eff_end {
-                let boffs = n * ch + ((mode.e_bands[i] as usize) << lm);
-                let blen = ((mode.e_bands[i + 1] - mode.e_bands[i]) as usize) << lm;
+                let boffs = n * ch + ((*mode.e_bands.at(i) as usize) << lm);
+                let blen = ((*mode.e_bands.at(i + 1) - mode.e_bands[i]) as usize) << lm;
                 for j in 0..blen {
                     seed = crate::celt::bands::celt_lcg_rand(seed);
-                    self.w_x[boffs + j] = ((seed as i32) >> 20) as f32;
+                    *self.w_x.at_mut(boffs + j) = ((seed as i32) >> 20) as f32;
                 }
                 crate::celt::bands::renormalise_vector(
-                    &mut self.w_x[boffs..boffs + blen],
+                    self.w_x.at_mut(boffs..boffs + blen),
                     blen,
                     1.0,
                 );
@@ -4152,11 +4170,11 @@ impl CeltDecoder {
         }
         self.rng = seed;
 
-        self.w_band_amp[..nb_ebands * c].fill(0.0);
-        let band_amp = &mut self.w_band_amp[..nb_ebands * c];
+        self.w_band_amp.at_mut(..nb_ebands * c).fill(0.0);
+        let band_amp = self.w_band_amp.at_mut(..nb_ebands * c);
         log2amp(mode, nb_ebands, band_amp, &self.old_band_e, c);
-        self.w_freq[..n * c].fill(0.0);
-        let freq = &mut self.w_freq[..n * c];
+        self.w_freq.at_mut(..n * c).fill(0.0);
+        let freq = self.w_freq.at_mut(..n * c);
         denormalise_bands(
             mode,
             &self.w_x,
@@ -4174,15 +4192,15 @@ impl CeltDecoder {
         for ch in 0..c {
             let out = ch * mem_size + out_syn_idx;
             self.mode.mdct.backward(
-                &freq[ch * n..],
-                &mut self.decode_mem[out..],
+                freq.at(ch * n..),
+                self.decode_mem.at_mut(out..),
                 mode.window,
                 overlap,
                 shift,
                 1,
             );
             for i in 0..n {
-                let v = &mut self.decode_mem[out + i];
+                let v = self.decode_mem.at_mut(out + i);
                 *v = v.clamp(-SIG_SAT, SIG_SAT);
             }
         }
@@ -4256,7 +4274,10 @@ impl CeltDecoder {
         if first {
             let mut lp = vec![0.0f32; DECODE_BUFFER_SIZE >> 1];
             let slices: Vec<&[f32]> = (0..c)
-                .map(|ch| &self.decode_mem[ch * mem_size..ch * mem_size + DECODE_BUFFER_SIZE])
+                .map(|ch| {
+                    self.decode_mem
+                        .at(ch * mem_size..ch * mem_size + DECODE_BUFFER_SIZE)
+                })
                 .collect();
             crate::celt::pitch::pitch_downsample(&slices, &mut lp, DECODE_BUFFER_SIZE >> 1, c, 2);
             let pr = crate::celt::pitch::pitch_search(
@@ -4277,7 +4298,9 @@ impl CeltDecoder {
             // exc[k] = exc_buf[ord + k] for k in -ord..MAX_PERIOD.
             let mut exc_buf = vec![0.0f32; MAX_PERIOD + ord];
             for (i, v) in exc_buf.iter_mut().enumerate() {
-                *v = self.decode_mem[base + DECODE_BUFFER_SIZE - MAX_PERIOD - ord + i];
+                *v = *self
+                    .decode_mem
+                    .at(base + DECODE_BUFFER_SIZE - MAX_PERIOD - ord + i);
             }
             if first {
                 let mut ac = vec![0.0f32; ord + 1];
@@ -4297,9 +4320,11 @@ impl CeltDecoder {
                 }
                 let mut lc = vec![0.0f32; ord];
                 crate::celt::lpc::lpc(&mut lc, &ac, ord);
-                self.plc_lpc[ch * ord..ch * ord + ord].copy_from_slice(&lc);
+                self.plc_lpc
+                    .at_mut(ch * ord..ch * ord + ord)
+                    .copy_from_slice(&lc);
             }
-            let lc: Vec<f32> = self.plc_lpc[ch * ord..ch * ord + ord].to_vec();
+            let lc: Vec<f32> = self.plc_lpc.at(ch * ord..ch * ord + ord).to_vec();
 
             // Whiten the last exc_length excitation samples (celt_fir with history
             // — pass the ord preceding samples and read outputs at [ord..]).
@@ -4319,7 +4344,7 @@ impl CeltDecoder {
             for i in 0..decay_length {
                 let a = exc_buf[ord + MAX_PERIOD - decay_length + i];
                 e1 += a * a;
-                let b = exc_buf[ord + MAX_PERIOD - 2 * decay_length + i];
+                let b = *exc_buf.at(ord + MAX_PERIOD - 2 * decay_length + i);
                 e2 += b * b;
             }
             e1 = e1.min(e2);
@@ -4340,8 +4365,8 @@ impl CeltDecoder {
                     j -= pitch_index;
                     atten *= decay;
                 }
-                self.decode_mem[base + out_syn_idx + i] =
-                    atten * exc_buf[ord + extrapolation_offset + j];
+                *self.decode_mem.at_mut(base + out_syn_idx + i) =
+                    atten * *exc_buf.at(ord + extrapolation_offset + j);
                 let tmp = self.decode_mem
                     [base + (DECODE_BUFFER_SIZE - MAX_PERIOD - n) + extrapolation_offset + j];
                 s1 += tmp * tmp;
@@ -4351,7 +4376,7 @@ impl CeltDecoder {
             // Resynthesize: excitation -> signal through the LPC synthesis filter.
             let mut lpc_mem = [0.0f32; PLC_LPC_ORDER];
             for (i, v) in lpc_mem.iter_mut().enumerate().take(ord) {
-                *v = self.decode_mem[base + DECODE_BUFFER_SIZE - n - 1 - i];
+                *v = *self.decode_mem.at(base + DECODE_BUFFER_SIZE - n - 1 - i);
             }
             let extrap: Vec<f32> = self.decode_mem
                 [base + out_syn_idx..base + out_syn_idx + extrapolation_len]
@@ -4365,14 +4390,14 @@ impl CeltDecoder {
                 &mut lpc_mem[..ord],
             );
             for i in 0..extrapolation_len {
-                let v = &mut self.decode_mem[base + out_syn_idx + i];
+                let v = self.decode_mem.at_mut(base + out_syn_idx + i);
                 *v = v.clamp(-SIG_SAT, SIG_SAT);
             }
 
             // Explosion / NaN guard (the !(S1 > .2*S2) test also catches IIR NaNs).
             let mut s2 = 0.0f32;
             for i in 0..extrapolation_len {
-                let t = self.decode_mem[base + out_syn_idx + i];
+                let t = *self.decode_mem.at(base + out_syn_idx + i);
                 s2 += t * t;
             }
             // Reversed so a NaN correlation takes the "no usable pitch" branch.
@@ -4380,16 +4405,16 @@ impl CeltDecoder {
             let no_pitch = !(s1 > 0.2 * s2);
             if no_pitch {
                 for i in 0..extrapolation_len {
-                    self.decode_mem[base + out_syn_idx + i] = 0.0;
+                    *self.decode_mem.at_mut(base + out_syn_idx + i) = 0.0;
                 }
             } else if s1 < s2 {
                 let ratio = ((s1 + 1.0) / (s2 + 1.0)).sqrt();
                 for i in 0..overlap {
-                    let g = 1.0 - window[i] * (1.0 - ratio);
-                    self.decode_mem[base + out_syn_idx + i] *= g;
+                    let g = 1.0 - *window.at(i) * (1.0 - ratio);
+                    *self.decode_mem.at_mut(base + out_syn_idx + i) *= g;
                 }
                 for i in overlap..extrapolation_len {
-                    self.decode_mem[base + out_syn_idx + i] *= ratio;
+                    *self.decode_mem.at_mut(base + out_syn_idx + i) *= ratio;
                 }
             }
         }

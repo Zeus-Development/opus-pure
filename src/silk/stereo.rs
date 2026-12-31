@@ -11,6 +11,9 @@
 //! The decoder half lives in [`crate::silk::decode_indices`]; the two are exact
 //! inverses, which is what [`stereo_tests`] checks.
 
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
 use crate::range_coder::RangeCoder;
 use crate::silk::define::*;
 use crate::silk::macros::*;
@@ -92,9 +95,9 @@ fn silk_stereo_find_predictor(
 /// deliberately independent transcription, and is the oracle for this one.)
 #[inline]
 pub(crate) fn stereo_pred_level_q13(i: usize, j: i32) -> i32 {
-    let low_q13 = SILK_STEREO_PRED_QUANT_Q13[i] as i32;
+    let low_q13 = *SILK_STEREO_PRED_QUANT_Q13.at(i) as i32;
     // SILK_FIX_CONST(0.5 / STEREO_QUANT_SUB_STEPS, 16) = round(0.1 * 65536)
-    let step_q13 = silk_smulwb(SILK_STEREO_PRED_QUANT_Q13[i + 1] as i32 - low_q13, 6554);
+    let step_q13 = silk_smulwb(*SILK_STEREO_PRED_QUANT_Q13.at(i + 1) as i32 - low_q13, 6554);
     silk_smlabb(low_q13, step_q13, 2 * j + 1)
 }
 

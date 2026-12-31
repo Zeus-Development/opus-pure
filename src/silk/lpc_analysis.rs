@@ -1,3 +1,6 @@
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
 use crate::silk::define::*;
 use crate::silk::interpolate::silk_interpolate;
 use crate::silk::macros::*;
@@ -485,7 +488,7 @@ fn lpc_inverse_pred_gain_qa(a_qa_in: &mut [i32], order: usize) -> i32 {
 
         for n in 0..k.div_ceil(2) {
             let tmp1 = a_qa_in[n];
-            let tmp2 = a_qa_in[k - n - 1];
+            let tmp2 = *a_qa_in.at(k - n - 1);
 
             let mul_q = |a: i32, b: i32, q: i32| -> i32 {
                 (silk_rshift_round64(silk_smull(a, b), q)) as i32
@@ -530,7 +533,7 @@ pub fn silk_lpc_inverse_pred_gain(a_q12: &[i16], order: usize) -> i32 {
     let mut dc_resp = 0i32;
     let mut atmp_qa = [0i32; MAX_LPC_ORDER];
     for k in 0..order {
-        dc_resp += a_q12[k] as i32;
+        dc_resp += *a_q12.at(k) as i32;
         atmp_qa[k] = (a_q12[k] as i32) << (QA_INV - 12);
     }
     if dc_resp >= 4096 {

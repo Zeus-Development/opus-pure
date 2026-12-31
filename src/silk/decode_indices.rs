@@ -1,3 +1,6 @@
+// VIPER-PATCH(one-panic-location): this file's `at`, `at_mut` and `clamped` were indexing
+// and `clamp`, each with a panic location of its own.
+use crate::one_site::At;
 use crate::range_coder::RangeCoder;
 use crate::silk::decoder_structs::SilkDecoderState;
 use crate::silk::define::*;
@@ -17,7 +20,7 @@ pub fn silk_decode_indices(
 ) {
     let mut ix: i32;
 
-    if decode_lbrr != 0 || ps_dec.vad_flags[frame_index as usize] != 0 {
+    if decode_lbrr != 0 || *ps_dec.vad_flags.at(frame_index as usize) != 0 {
         ix = ps_range_dec.decode_icdf(&SILK_TYPE_OFFSET_VAD_ICDF, 8) + 2;
     } else {
         ix = ps_range_dec.decode_icdf(&SILK_TYPE_OFFSET_NO_VAD_ICDF, 8);
@@ -35,7 +38,8 @@ pub fn silk_decode_indices(
     }
 
     for i in 1..ps_dec.nb_subfr as usize {
-        ps_dec.indices.gains_indices[i] = ps_range_dec.decode_icdf(&SILK_DELTA_GAIN_ICDF, 8) as i8;
+        *ps_dec.indices.gains_indices.at_mut(i) =
+            ps_range_dec.decode_icdf(&SILK_DELTA_GAIN_ICDF, 8) as i8;
     }
 
     let nlsf_cb = ps_dec.ps_nlsf_cb.unwrap();
@@ -55,7 +59,7 @@ pub fn silk_decode_indices(
     );
 
     for i in 0..(nlsf_cb.order as usize) {
-        ix = ps_range_dec.decode_icdf(&nlsf_cb.ec_icdf[ec_ix[i] as usize..], 8);
+        ix = ps_range_dec.decode_icdf(nlsf_cb.ec_icdf.at(*ec_ix.at(i) as usize..), 8);
         if ix == 0 {
             ix -= ps_range_dec.decode_icdf(&SILK_NLSF_EXT_ICDF, 8);
         } else if ix == 2 * NLSF_QUANT_MAX_AMPLITUDE {
@@ -94,7 +98,7 @@ pub fn silk_decode_indices(
         ps_dec.indices.per_index = ps_range_dec.decode_icdf(&SILK_LTP_PER_INDEX_ICDF, 8) as i8;
 
         for k in 0..ps_dec.nb_subfr as usize {
-            ps_dec.indices.ltp_index[k] = ps_range_dec.decode_icdf(
+            *ps_dec.indices.ltp_index.at_mut(k) = ps_range_dec.decode_icdf(
                 SILK_LTP_GAIN_ICDF_PTRS[ps_dec.indices.per_index as usize],
                 8,
             ) as i8;
@@ -176,7 +180,7 @@ pub fn silk_stereo_ms_to_lr(
         }
         // sum = LSHIFT( ADD_LSHIFT(x1[n]+x1[n+2], x1[n+1], 1), 9 )  Q11
         let mut sum = silk_lshift(
-            (x1[n] as i32 + x1[n + 2] as i32) + silk_lshift(x1[n + 1] as i32, 1),
+            (x1[n] as i32 + *x1.at(n + 2) as i32) + silk_lshift(x1[n + 1] as i32, 1),
             9,
         );
         sum = silk_smlawb(silk_lshift(x2[n + 1] as i32, 8), sum, pred0_q13); // Q8
