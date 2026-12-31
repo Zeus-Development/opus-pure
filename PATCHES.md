@@ -27,6 +27,8 @@ Branch: viper/opus-pure-0.2.6
   marker. Viper's gate step `opus-pure-fork` fails when the marker ids in the
   pinned commit differ from the ledger ids, or when a changed file carries no
   marker.
+  A patch that repeats one mechanical change through a file marks the file
+  once, where it imports what the change uses.
 - **Viper's own fixes.** Each is one commit whose message starts with its
   marker, and whose ledger row names the report, or says "report pending
   (owner)" while the report waits for the owner's decision. A patch is
@@ -41,6 +43,7 @@ Branch: viper/opus-pure-0.2.6
 |---|---|---|---|
 | mono-disable-inv | Viper's own; report pending (owner) | `src/celt/mod.rs` | `viper-media` `a_stereo_stream_with_a_mono_header_keeps_its_inverted_bands` |
 | scalar-only | Viper's own; report pending (owner) | `Cargo.toml`, `src/celt/bands.rs`, `src/celt/kiss_fft.rs`, `src/celt/lpc.rs`, `src/celt/mdct.rs`, `src/celt/mod.rs`, `src/celt/pitch.rs`, `src/celt/pvq.rs`, `src/lib.rs`, `src/silk/nsq_del_dec.rs`, `src/silk/resampler.rs`, `src/silk/sigproc_fix.rs` | `viper-media` `the_scalar_path_decodes_the_same_samples_on_every_host` |
+| one-panic-location | Viper's own; report pending (owner) | `src/celt/bands.rs`, `src/celt/kiss_fft.rs`, `src/celt/lpc.rs`, `src/celt/mdct.rs`, `src/celt/mod.rs`, `src/celt/pvq.rs`, `src/celt/quant_bands.rs`, `src/celt/rate.rs`, `src/decoder.rs`, `src/lib.rs`, `src/one_site.rs`, `src/range_coder.rs`, `src/repacketizer.rs`, `src/silk/cng.rs`, `src/silk/dec_api.rs`, `src/silk/decode_core.rs`, `src/silk/decode_frame.rs`, `src/silk/decode_indices.rs`, `src/silk/decode_parameters.rs`, `src/silk/decode_pulses.rs`, `src/silk/gain_quant.rs`, `src/silk/lpc_analysis.rs`, `src/silk/lpc_fit.rs`, `src/silk/nlsf.rs`, `src/silk/nlsf_decode.rs`, `src/silk/nlsf_unpack.rs`, `src/silk/plc.rs`, `src/silk/resampler.rs`, `src/silk/sigproc_fix.rs`, `src/silk/stereo.rs`, `src/soft_clip.rs` | `viper-media` `the_opus_decoder_s_indexing_shares_one_panic_location` |
 
 ## mono-disable-inv
 
@@ -70,3 +73,21 @@ portable code on every target, no SIMD kernel compiled and no CPU feature
 probed. Without the feature nothing changes. Platform `libm` functions on
 the decode path (`powf`, `exp2`, `cos`) can still differ in the last bit
 between platforms.
+
+## one-panic-location
+
+Every place where Rust code indexes, or calls `clamp`, and may panic keeps a
+`core::panic::Location`: 24 bytes with a pointer to the file's name. In a
+position-independent program each process relocates that pointer at load, so
+the record is memory every process writes, whether or not it plays Opus.
+Viper's release program held 716 such records of this crate, 17,184 bytes.
+The indexing and `clamp` calls of the decoder that left one now go through
+one inlined function each, in `src/one_site.rs`, and share its record: 61
+are left, 1,464 bytes. Those are divisions, assertions, `unwrap`s, slice
+operations of other kinds, nine indexings the change left as they were, and
+the shared functions' own three. The checks and the panics stay, there is no
+`unsafe`, and no decoded sample changes. A panic names `one_site.rs`, not
+its caller; Viper loses nothing by that, since it catches a decoder's panic
+and refuses the packet. Encoder code that Viper's program links, because the
+decoder shares its band code, is changed the same way; other encoder code is
+unchanged.
